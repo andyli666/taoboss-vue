@@ -3,9 +3,35 @@ import { ref } from 'vue'
 /**
  * 订阅到期状态（套餐到期前 7 天预警）
  */
+
+// 版本名称在模块级共享：App（到期预警）与 TopMenu（导航栏展示）共用同一份数据
+const planName = ref('')
+let planLoaded = false
+let planPromise = null
+
+// 拉取版本名称：未登录不请求；并发/多次调用只会发出一个请求
+const fetchPlanName = () => {
+    if (!localStorage.getItem('token')) return Promise.resolve('')
+    if (planLoaded) return Promise.resolve(planName.value)
+    if (!planPromise) {
+        planPromise = (async () => {
+            try {
+                const { default: request } = await import('@/utils/request')
+                const res = await request.get('/api/v1/batch-update-price/quota-status')
+                planName.value = res.data?.data?.planName || ''
+                planLoaded = true
+            } catch (e) {
+                // Go 后端未启动或请求失败时静默忽略，允许下次重试
+                planPromise = null
+            }
+            return planName.value
+        })()
+    }
+    return planPromise
+}
+
 export function useSubscriptionStatus() {
     const trialDays = ref(0)
-    const planName = ref('')
 
     // 计算剩余天数（小数向上取整，剩 1.1 天也显示 2 天）
     const computeDays = (deadline) => {
@@ -41,16 +67,8 @@ export function useSubscriptionStatus() {
         return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
     }
 
-    // 从后端拉 planName（复用 quota-status 接口）
-    const loadPlanName = async () => {
-        try {
-            const { default: request } = await import('@/utils/request')
-            const res = await request.get('/api/v1/batch-update-price/quota-status')
-            planName.value = res.data?.data?.planName || ''
-        } catch (e) {
-            // Go 后端未启动时静默忽略
-        }
-    }
+    // 从后端拉 planName（复用 quota-status 接口，内部已做单飞缓存与登录态判断）
+    const loadPlanName = () => fetchPlanName()
 
     // 完整初始化
     const init = async () => {
@@ -61,6 +79,7 @@ export function useSubscriptionStatus() {
     return {
         trialDays,
         planName,
+        loadPlanName,
         isWarningPeriod,
         isWarnedToday,
         markWarnedToday,

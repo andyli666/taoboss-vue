@@ -120,7 +120,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import request from '@/utils/request'
+import { useSubscriptionStatus } from '@/composables/useSubscriptionStatus'
 import {
     ArrowDown,
     ChatDotRound,
@@ -325,7 +325,8 @@ const sellerNick = ref('')
 const shopTitle = ref('')
 const userAvatar = ref('')
 const trialDays = ref(0)
-const planName = ref('') // 当前版本名称
+// 版本名称与 App 的到期预警共用（同一接口只请求一次）
+const { planName, loadPlanName } = useSubscriptionStatus()
 
 // 获取用户信息并计算剩余天数
 const loadUserInfo = () => {
@@ -350,18 +351,9 @@ const loadUserInfo = () => {
     }
 }
 
-// 获取版本限额状态（含当前版本名称）
-const loadQuotaStatus = () => {
-    request.get('/api/v1/batch-update-price/quota-status').then(response => {
-        planName.value = response.data.data.planName || ''
-    }).catch(() => {
-        // Go 后端未启动时静默忽略
-    })
-}
-
 onMounted(() => {
     loadUserInfo()
-    loadQuotaStatus()
+    loadPlanName()
 })
 
 // 暴露给父组件（App.vue 订阅到期预警横幅）

@@ -93,7 +93,8 @@ const handleSubRenew = () => {
 
 onMounted(async () => {
   await initSub()
-  if (isWarningPeriod() && !isWarnedToday()) {
+  // 未登录（登录页/授权页等）不弹到期预警，避免无 token 时误弹
+  if (localStorage.getItem('token') && isWarningPeriod() && !isWarnedToday()) {
     showSubWarning.value = true
   }
 })
