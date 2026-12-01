@@ -49,13 +49,30 @@
                                     :value="opt.value" />
                             </el-select>
                         </template>
+                        <!-- 品牌等声明支持自定义输入的单选属性：可直接输入名称，输入即生效（失焦或选中候选项时落库） -->
+                        <template v-else-if="p.allowCustomInput">
+                            <el-autocomplete :model-value="getInputText(p)"
+                                :disabled="!p.checked || isAttrDisabled(p)"
+                                :fetch-suggestions="(query, cb) => fetchPropSuggestions(p, query, cb)"
+                                :debounce="0" value-key="label" placeholder="请选择或直接输入"
+                                clearable style="width:100%"
+                                @update:model-value="(val) => handleCustomInput(p, val)"
+                                @select="(item) => handleCustomSelect(p, item)"
+                                @blur="commitCustomInput(p)">
+                                <template #default="{ item }">
+                                    <span>{{ item.label }}</span>
+                                </template>
+                            </el-autocomplete>
+                            <!-- <div v-if="isCustomValue(p)" class="prop-tip">
+                                将按自定义值提交：{{ p.value }}
+                            </div> -->
+                        </template>
                         <template v-else>
-                            <!-- 品牌等声明支持自定义输入的单选属性，允许手动输入名称并回车确认 -->
+                            <!-- 只能在候选里选一项：输入内容用于过滤全量选项，下拉只渲染命中的前 30 条 -->
                             <el-select v-model="p.value" :disabled="!p.checked || isAttrDisabled(p)"
-                                :placeholder="p.allowCustomInput ? '请选择或输入' : '请选择'"
-                                :allow-create="p.allowCustomInput" :default-first-option="p.allowCustomInput"
-                                clearable filterable style="width:100%">
-                                <el-option v-for="opt in p.options" :key="opt.value" :label="opt.label"
+                                placeholder="请选择" clearable filterable
+                                :filter-method="(query) => handlePropFilter(p, query)" style="width:100%">
+                                <el-option v-for="opt in getPropOptions(p)" :key="opt.value" :label="opt.label"
                                     :value="opt.value" />
                             </el-select>
                         </template>
@@ -215,10 +232,12 @@
         <el-table-column property="success" label="成功" width="70" />
         <el-table-column property="fail" label="出错" width="70" />
         <el-table-column property="skip" label="跳过" width="70" />
-        <el-table-column label="操作" width="100">
+        <el-table-column label="操作" width="150">
             <template #default="scope">
                 <el-button size="small" plain
                     @click="recordId = scope.row.id; shopRecordDetailRef.dialogVisible = true">查看</el-button>
+                <el-button v-if="scope.row.status === 'pending'" size="small" plain type="danger"
+                    @click="cancelTask(scope.row)">取消</el-button>
             </template>
         </el-table-column>
     </el-table>
@@ -431,6 +450,75 @@ const getValueText = (p) => {
         }).join('、')
     }
     return getSubmitValue(p) ?? ''
+}
+
+// ========== 支持自定义输入的单选属性（如品牌） ==========
+// 候选数量上限：品牌等属性选项可能上万条，全量匹配后只渲染命中的前 N 条，避免下拉渲染卡顿
+const MAX_SUGGESTIONS = 30
+
+// 在全量选项中按名称匹配（数据源始终是完整选项，N 只限制展示条数）
+const matchPropOptions = (p, query) => {
+    const keyword = String(query ?? '').trim().toLowerCase()
+    if (!keyword) {
+        return p.options.slice(0, MAX_SUGGESTIONS)
+    }
+    const matched = []
+    for (const option of p.options) {
+        if (String(option.label).toLowerCase().includes(keyword)) {
+            matched.push(option)
+            if (matched.length >= MAX_SUGGESTIONS) {
+                break
+            }
+        }
+    }
+    return matched
+}
+
+// 输入框展示文本：值命中选项时展示名称，自定义值直接展示输入内容
+const getInputText = (p) => String(getValueText(p) ?? '')
+
+// 当前值是否为选项之外的自定义值
+const isCustomValue = (p) => !valueIsEmpty(p.value) && !p.options.some(o => o.value === p.value)
+
+const fetchPropSuggestions = (p, query, cb) => {
+    cb(matchPropOptions(p, query))
+}
+
+// 不支持自定义输入的属性：记录当前搜索词，由 getPropOptions 决定渲染哪些选项
+const handlePropFilter = (p, query) => {
+    p.optionKeyword = String(query ?? '')
+}
+
+// 渲染用的候选（最多 30 条，且始终包含当前选中项，保证选中项能回显名称）
+const getPropOptions = (p) => {
+    const list = matchPropOptions(p, p.optionKeyword)
+    const selected = p.options.find(o => o.value === p.value)
+    if (selected && !list.some(o => o.value === selected.value)) {
+        list.push(selected)
+    }
+    return list
+}
+
+// 输入即生效：回车/失焦都会保留输入内容，无需再从下拉框点选
+const handleCustomInput = (p, val) => {
+    p.value = val == null ? '' : val
+}
+
+const handleCustomSelect = (p, item) => {
+    p.value = item.value
+}
+
+// 失焦时若输入与某个选项名称完全一致，改用该选项的值（走标准属性值，如品牌 id）
+const commitCustomInput = (p) => {
+    const text = String(p.value ?? '').trim()
+    if (!text) {
+        return
+    }
+    const option = p.options.find(opt => opt.label === text)
+    const next = option ? option.value : text
+    if (next !== p.value) {
+        p.value = next
+    }
 }
 
 // ========== 产地/省份/城市父子属性联动 ==========
@@ -963,6 +1051,40 @@ const handleCurrentChangeRecord = (val) => {
 const handleSizeChangeRecord = () => {
     currentPageRecord.value = 1
     getShopRecord()
+}
+
+// 取消任务（仅待执行的任务可取消，执行中的任务需等其跑完）
+const cancelTask = (row) => {
+    ElMessageBox.confirm('确定取消该任务吗？取消后任务不再执行。', '提示', {
+        confirmButtonText: '确定',
+        cancelButtonText: '再想想',
+        type: 'warning'
+    }).then(() => {
+        doCancelTask(row.id)
+    }).catch(() => { })
+}
+
+const doCancelTask = (taskId) => {
+    request.post('/api/v1/batch-update-cat-prop/cancel-task', {
+        taskId: taskId
+    }).then(response => {
+        if (response.data.code === 0) {
+            ElMessage.success('任务已取消')
+            // 取消的正是当前进度弹窗里跟踪的任务，停止轮询并提示
+            if (currentTaskId.value == taskId) {
+                stopPolling()
+                currentTaskId.value = null
+                saveCompleteMsg.value = '任务已取消'
+            }
+            getShopRecord()
+        } else {
+            ElMessage.error(response.data.msg || '取消失败')
+            // 失败多半是任务已被开始执行（不可取消），刷新列表让状态同步
+            getShopRecord()
+        }
+    }).catch(() => {
+        // 错误已由 request.js 拦截器提示，避免重复弹
+    })
 }
 
 const recordId = ref()

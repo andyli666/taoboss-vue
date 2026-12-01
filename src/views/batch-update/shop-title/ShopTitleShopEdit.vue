@@ -189,10 +189,12 @@
         <el-table-column property="success" label="成功" width="70" />
         <el-table-column property="fail" label="出错" width="70" />
         <el-table-column property="skip" label="跳过" width="70" />
-        <el-table-column label="操作" width="100">
+        <el-table-column label="操作" width="150">
             <template #default="scope">
                 <el-button size="small" plain
                     @click="recordId = scope.row.id; shopRecordDetailRef.dialogVisible = true">查看</el-button>
+                <el-button v-if="scope.row.status === 'pending'" size="small" plain type="danger"
+                    @click="cancelTask(scope.row)">取消</el-button>
             </template>
         </el-table-column>
     </el-table>
@@ -604,6 +606,40 @@ const handleCurrentChangeRecord = (val) => {
 const handleSizeChangeRecord = () => {
     currentPageRecord.value = 1
     getShopRecord()
+}
+
+// 取消任务（仅待执行的任务可取消，执行中的任务需等其跑完）
+const cancelTask = (row) => {
+    ElMessageBox.confirm('确定取消该任务吗？取消后任务不再执行。', '提示', {
+        confirmButtonText: '确定',
+        cancelButtonText: '再想想',
+        type: 'warning'
+    }).then(() => {
+        doCancelTask(row.id)
+    }).catch(() => { })
+}
+
+const doCancelTask = (taskId) => {
+    request.post('/api/v1/batch-update-shop-title/cancel-task', {
+        taskId: taskId
+    }).then(response => {
+        if (response.data.code === 0) {
+            ElMessage.success('任务已取消')
+            // 取消的正是当前进度弹窗里跟踪的任务，停止轮询并提示
+            if (currentTaskId.value == taskId) {
+                stopPolling()
+                currentTaskId.value = null
+                saveCompleteMsg.value = '任务已取消'
+            }
+            getShopRecord()
+        } else {
+            ElMessage.error(response.data.msg || '取消失败')
+            // 失败多半是任务已被开始执行（不可取消），刷新列表让状态同步
+            getShopRecord()
+        }
+    }).catch(() => {
+        // 错误已由 request.js 拦截器提示，避免重复弹
+    })
 }
 
 const recordId = ref()
