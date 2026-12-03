@@ -102,7 +102,7 @@
 
     <div class="btn-wrap">
         <el-button type="primary" @click="preview" :loading="loadingPreview">预览修改结果</el-button>
-        <el-button type="primary" @click="startUpdate" :disabled="tableDataPreview.length == 0">
+        <el-button type="primary" @click="startUpdate" :disabled="updatableCount === 0">
             {{ executeForm.executeMode === 'scheduled' ? '创建定时任务' : '开始修改' }}
         </el-button>
     </div>
@@ -169,7 +169,7 @@
     </el-divider>
     <el-table size="small" :data="tableDataRecord">
         <el-table-column type="index" width="50" label="序号" />
-        <el-table-column property="datetime" label="修改时间" width="150" />
+        <el-table-column property="datetime" label="创建时间" width="150" />
         <el-table-column label="状态" width="80">
             <template #default="scope">
                 <el-tag
@@ -645,22 +645,14 @@ const progressStats = reactive({ total: 0, success: 0, fail: 0, skip: 0 })
 const currentTaskId = ref(null)
 const pollTimer = ref(null)
 
-const getUpdatableCount = () => {
-    let count = 0
-    tableDataPreview.value.forEach(row => {
-        if (row.hasChange) {
-            count++
-        }
-    })
-    return count
-}
+// 可修改商品数（hasChange 的行），按钮置灰与提交校验共用
+const updatableCount = computed(() => tableDataPreview.value.filter(row => row.hasChange).length)
 
 const startUpdate = () => {
     if (!validateProps()) {
         return
     }
-    const updatableCount = getUpdatableCount()
-    if (!updatableCount) {
+    if (updatableCount.value === 0) {
         ElMessage.error('没有可修改商品')
         return
     }
@@ -679,7 +671,7 @@ const startUpdate = () => {
         let msg = `即将创建定时任务：<br />`
         msg += `执行时间：<span class="h-b">${executeForm.taskTime}</span><br />`
         msg += `重复周期：<span class="h-b">${repeatText}</span><br />`
-        msg += `修改商品数：<span class="h-b">${updatableCount}</span> 个<br />`
+        msg += `修改商品数：<span class="h-b">${updatableCount.value}</span> 个<br />`
         msg += `确定创建？`
         ElMessageBox.confirm(msg, '提示', {
             confirmButtonText: '确定',
@@ -692,12 +684,12 @@ const startUpdate = () => {
         return
     }
 
-    let msg = '即将修改<span class="h-b">' + updatableCount + '</span>个商品的食品属性'
+    let msg = '即将修改<span class="h-b">' + updatableCount.value + '</span>个商品的食品属性'
     if (props.quotaStatus.dailyLimit > 0) {
         msg += '，批量改食品属性今日限额<span class="h-b">' + props.quotaStatus.dailyLimit + '</span>个'
         msg += '，已用<span class="h-b">' + props.quotaStatus.dailyUsed + '</span>'
         msg += '，剩余<span class="h-b">' + props.quotaStatus.dailyRemain + '</span>'
-        if (props.quotaStatus.dailyRemain < updatableCount) {
+        if (props.quotaStatus.dailyRemain < updatableCount.value) {
             msg += '，剩余额度不够本次修改'
             ElMessageBox.alert(msg, '提示', { dangerouslyUseHTMLString: true })
             return

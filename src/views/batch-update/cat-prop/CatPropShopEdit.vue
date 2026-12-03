@@ -132,9 +132,31 @@
         </template>
     </div>
 
+    <!-- ========== 自动恢复 ========== -->
+    <div class="form-group">
+        <div class="form-group-title">自动恢复</div>
+        <div class="sku-filter-row">
+            <span class="sku-filter-label">修改后自动恢复原属性</span>
+            <el-switch v-model="restoreForm.enabled" />
+            <span class="gray-tip ml-5">任务修改完成后延迟一段时间自动改回原属性，恢复不计入当日修改配额</span>
+        </div>
+        <div v-if="restoreForm.enabled" class="sku-filter-row">
+            <span class="sku-filter-label">修改完成</span>
+            <el-input-number v-model="restoreForm.delayValue" :min="1" :max="delayMax" :step="1"
+                controls-position="right" style="width:120px" />
+            <el-select v-model="restoreForm.delayUnit" style="width:90px">
+                <el-option label="分钟" value="minute" />
+                <el-option label="小时" value="hour" />
+                <el-option label="天" value="day" />
+            </el-select>
+            <span class="sku-filter-label">后自动改回原属性</span>
+            <span class="gray-tip ml-5">最长 30 天；循环任务的恢复时间需早于下次执行时间</span>
+        </div>
+    </div>
+
     <div class="btn-wrap">
         <el-button type="primary" @click="preview" :loading="loadingPreview">预览修改结果</el-button>
-        <el-button type="primary" @click="startUpdate" :disabled="tableDataPreview.length == 0">
+        <el-button type="primary" @click="startUpdate" :disabled="updatableCount === 0 && executeForm.executeMode !== 'scheduled'">
             {{ executeForm.executeMode === 'scheduled' ? '创建定时任务' : '开始修改' }}
         </el-button>
     </div>
@@ -179,7 +201,9 @@
                     </div>
                 </div>
                 <div v-else class="text-gray">-</div>
-                <div v-if="!scope.row.hasChange" class="gray-tip">{{ scope.row.skipMsg || '属性没有变化，将跳过' }}</div>
+                <div v-if="!scope.row.hasChange" class="gray-tip">
+                    {{ executeForm.executeMode === 'scheduled' ? '暂无变化，到点执行时会按当时属性重新计算' : (scope.row.skipMsg || '属性没有变化，将跳过') }}
+                </div>
             </template>
         </el-table-column>
         <el-table-column label="修改状态" width="100">
@@ -206,10 +230,14 @@
     </el-divider>
     <el-table size="small" :data="tableDataRecord">
         <el-table-column type="index" width="50" label="序号" />
-        <el-table-column property="datetime" label="修改时间" width="150" />
+        <el-table-column property="datetime" label="创建时间" width="150" />
         <el-table-column label="状态" width="80">
             <template #default="scope">
-                <el-tag
+                <el-tag v-if="scope.row.phase === 'restore'"
+                    :type="scope.row.status === 'running' ? 'primary' : 'warning'" size="small">
+                    {{ scope.row.status === 'running' ? '恢复中' : '待恢复' }}
+                </el-tag>
+                <el-tag v-else
                     :type="{ pending: 'warning', running: 'primary', complete: 'success', partial: 'warning', failed: 'danger', cancel: 'info' }[scope.row.status] || 'info'"
                     size="small">
                     {{ {
@@ -218,7 +246,29 @@
                 </el-tag>
             </template>
         </el-table-column>
-        <el-table-column property="updateRangeText" label="修改范围">
+        <el-table-column label="自动恢复" width="210">
+            <template #default="scope">
+                <template v-if="scope.row.autoRestore">
+                    <div v-if="scope.row.phase === 'restore'">
+                        <div class="h">{{ scope.row.status === 'running' ? '正在恢复原属性' : '待恢复' }}</div>
+                        <div v-if="scope.row.nextRunTime" class="gray-tip">
+                            下次恢复：{{ scope.row.nextRunTime }}
+                            <span v-if="scope.row.status === 'pending'">（{{ restoreRemainingText(scope.row.nextRunTime) }}）</span>
+                        </div>
+                    </div>
+                    <div v-else-if="scope.row.phase === 'modify'">
+                        <div class="h">{{ scope.row.status === 'running' ? '正在修改属性' : '待修改' }}</div>
+                        <div v-if="scope.row.nextRunTime" class="gray-tip">下次执行：{{ scope.row.nextRunTime }}</div>
+                    </div>
+                    <div v-else-if="scope.row.restoreError" class="red">{{ scope.row.restoreError }}</div>
+                    <div v-else-if="scope.row.status === 'complete'" class="gray-tip">已恢复原属性</div>
+                    <div v-else-if="scope.row.status === 'cancel'" class="gray-tip">已取消，可到明细中恢复</div>
+                    <div v-else class="text-gray">-</div>
+                </template>
+                <span v-else class="text-gray">-</span>
+            </template>
+        </el-table-column>
+        <el-table-column property="updateRangeText" label="修改范围" width="100">
             <template #default="scope">
                 <div v-html="scope.row.updateRangeText"></div>
             </template>
@@ -246,7 +296,7 @@
         layout="total, sizes, prev, pager, next, jumper" :total="totalRecord" size="small">
     </el-pagination>
 
-    <el-dialog v-model="dialogProgressVisible" title="修改进度" width="800" :close-on-click-modal="false"
+    <el-dialog v-model="dialogProgressVisible" :title="currentPhase === 'restore' ? '恢复进度' : '修改进度'" width="800" :close-on-click-modal="false"
         @closed="getShopRecord">
         <el-progress :text-inside="true" :stroke-width="26" :percentage="percentage" />
         <div class="percent-tip">
@@ -256,6 +306,7 @@
                 <span class="stat-fail">失败：<b>{{ progressStats.fail }}</b></span>
                 <span class="stat-skip">跳过：<b>{{ progressStats.skip }}</b></span>
             </div>
+            <div v-if="currentPhase === 'restore'" class="gray-tip">当前为恢复原属性阶段，恢复不计入当日修改配额</div>
             <div>{{ saveCompleteMsg }}</div>
             <div v-if="currentTaskId" class="task-bg-tip">
                 任务后台执行中，关闭页面不会中断，重新进入本页面可继续查看进度
@@ -284,6 +335,7 @@ import ItemSelect from '@/components/ItemSelect.vue'
 import { getItemWirelessUrl, getApproveStatus, isValidNumIid } from '@/utils/index'
 import request from '@/utils/request'
 import { useIndexMethod } from '@/composables/useIndexMethod'
+import { useAutoRestoreForm } from '@/composables/useAutoRestoreForm'
 import { Refresh, QuestionFilled } from '@element-plus/icons-vue'
 import { parseCatPropSchema, countLength, getRule, isRuleDisabled } from './catPropSchema'
 import { getCitiesByProvince, MUNICIPALITIES, normalizeProvinceName } from './chinaCities'
@@ -778,6 +830,12 @@ const executeForm = reactive({
     repeat: 0
 })
 
+// 修改后自动恢复原属性
+const {
+    restoreForm, delayMax, restoreDelayText, checkRestoreSetting, buildRestoreFields,
+    startCountdownTimer, stopCountdownTimer, restoreRemainingText
+} = useAutoRestoreForm(executeForm)
+
 // ========== 预览 ==========
 const loadingPreview = ref(false)
 const tableDataPreview = ref([])
@@ -842,25 +900,24 @@ const percentage = ref(0)
 const saveCompleteMsg = ref('')
 const progressStats = reactive({ total: 0, success: 0, fail: 0, skip: 0 })
 const currentTaskId = ref(null)
+const currentPhase = ref('')
+// 进度弹窗跟踪的任务类型：modify=本次开始修改，restore=明细里手动恢复
+const currentTaskKind = ref('')
 const pollTimer = ref(null)
 
-const getUpdatableCount = () => {
-    let count = 0
-    tableDataPreview.value.forEach(row => {
-        if (row.hasChange) {
-            count++
-        }
-    })
-    return count
-}
+// 可修改商品数（hasChange 的行），按钮置灰与提交校验共用
+const updatableCount = computed(() => tableDataPreview.value.filter(row => row.hasChange).length)
 
 const startUpdate = () => {
     if (!validateProps()) {
         return
     }
-    const updatableCount = getUpdatableCount()
-    if (!updatableCount) {
+    // 定时任务允许预览无变化时提交：任务到点执行时会按当时属性重新计算
+    if (updatableCount.value === 0 && executeForm.executeMode !== 'scheduled') {
         ElMessage.error('没有可修改商品')
+        return
+    }
+    if (!checkRestoreSetting()) {
         return
     }
 
@@ -878,7 +935,13 @@ const startUpdate = () => {
         let msg = `即将创建定时任务：<br />`
         msg += `执行时间：<span class="h-b">${executeForm.taskTime}</span><br />`
         msg += `重复周期：<span class="h-b">${repeatText}</span><br />`
-        msg += `修改商品数：<span class="h-b">${updatableCount}</span> 个<br />`
+        msg += `修改商品数：<span class="h-b">${updatableCount.value}</span> 个<br />`
+        if (restoreForm.enabled) {
+            msg += `自动恢复：修改完成后 <span class="h-b">${restoreDelayText()}</span> 自动改回原属性<br />`
+        }
+        if (updatableCount.value === 0) {
+            msg += '当前筛选结果暂无变化，任务到点执行时会按当时属性重新计算<br />'
+        }
         msg += `确定创建？`
         ElMessageBox.confirm(msg, '提示', {
             confirmButtonText: '确定',
@@ -891,18 +954,21 @@ const startUpdate = () => {
         return
     }
 
-    let msg = '即将修改<span class="h-b">' + updatableCount + '</span>个商品的类目属性'
+    let msg = '即将修改<span class="h-b">' + updatableCount.value + '</span>个商品的类目属性'
     if (props.quotaStatus.dailyLimit > 0) {
         msg += '，批量改类目属性今日限额<span class="h-b">' + props.quotaStatus.dailyLimit + '</span>个'
         msg += '，已用<span class="h-b">' + props.quotaStatus.dailyUsed + '</span>'
         msg += '，剩余<span class="h-b">' + props.quotaStatus.dailyRemain + '</span>'
-        if (props.quotaStatus.dailyRemain < updatableCount) {
+        if (props.quotaStatus.dailyRemain < updatableCount.value) {
             msg += '，剩余额度不够本次修改'
             ElMessageBox.alert(msg, '提示', { dangerouslyUseHTMLString: true })
             return
         }
     } else {
         msg += '，今日不限量'
+    }
+    if (restoreForm.enabled) {
+        msg += '<br />修改完成后 <span class="h-b">' + restoreDelayText() + '</span> 自动改回原属性'
     }
     msg += '，确定保存修改？'
     ElMessageBox.confirm(msg, '提示', {
@@ -931,12 +997,28 @@ const startPolling = (taskId) => {
                 params: { task_id: taskId }
             })
             const data = response.data.data
+            currentPhase.value = data.phase || ''
             progressStats.total = data.total || 0
             progressStats.success = data.success || 0
             progressStats.fail = data.fail || 0
             progressStats.skip = data.skip || 0
             if (data.status === 'running') {
+                // 立即修改完成后会进入「等待到点恢复」阶段，恢复在后台到点执行，不再占用进度弹窗
+                if (currentTaskKind.value === 'modify' && data.phase === 'restore') {
+                    stopPolling()
+                    currentTaskId.value = null
+                    currentPhase.value = ''
+                    dialogProgressVisible.value = false
+                    ElMessage.success(data.message ? '属性修改完成，' + data.message : '属性修改完成')
+                    getShopRecord()
+                    emit('refreshQuota')
+                    return
+                }
                 percentage.value = data.progress
+                // 恢复阶段（含等待到点恢复）展示后端下发的恢复提示
+                if (data.phase === 'restore') {
+                    saveCompleteMsg.value = data.message || ''
+                }
             } else if (data.status === 'complete') {
                 percentage.value = 100
                 saveCompleteMsg.value = data.message
@@ -962,6 +1044,7 @@ const doStartUpdate = async () => {
     dialogProgressVisible.value = true
     percentage.value = 0
     saveCompleteMsg.value = ''
+    currentPhase.value = ''
     progressStats.total = 0
     progressStats.success = 0
     progressStats.fail = 0
@@ -969,10 +1052,12 @@ const doStartUpdate = async () => {
     try {
         const response = await request.post('/api/v1/batch-update-cat-prop/create-task', {
             filterForm: formShopRef.value.form,
-            ...buildContentPayload()
+            ...buildContentPayload(),
+            ...buildRestoreFields()
         })
         if (response.data.code === 0) {
             currentTaskId.value = response.data.data.taskId
+            currentTaskKind.value = 'modify'
             getShopRecord()
             startPolling(response.data.data.taskId)
         } else {
@@ -989,11 +1074,13 @@ const handleTaskCreated = (taskId) => {
     dialogProgressVisible.value = true
     percentage.value = 0
     saveCompleteMsg.value = ''
+    currentPhase.value = ''
     progressStats.total = 0
     progressStats.success = 0
     progressStats.fail = 0
     progressStats.skip = 0
     currentTaskId.value = taskId
+    currentTaskKind.value = 'restore'
     getShopRecord()
     startPolling(taskId)
 }
@@ -1004,7 +1091,8 @@ const doCreateScheduledTask = async () => {
             filterForm: formShopRef.value.form,
             ...buildContentPayload(),
             taskTime: executeForm.taskTime,
-            repeat: executeForm.repeat
+            repeat: executeForm.repeat,
+            ...buildRestoreFields()
         })
         if (response.data.code === 0) {
             ElMessageBox.alert('定时任务创建成功', '提示', {
@@ -1034,6 +1122,12 @@ const getShopRecord = (showSuccess = false) => {
     }).then(response => {
         tableDataRecord.value = response.data.data.rows || []
         totalRecord.value = response.data.data.total || 0
+        // 存在待恢复的任务时，按秒刷新倒计时
+        if (tableDataRecord.value.some(row => row.phase === 'restore')) {
+            startCountdownTimer()
+        } else {
+            stopCountdownTimer()
+        }
         const hasActive = (response.data.data.activeCount || 0) > 0
         if (hasActive) {
             startRecordTimer()
@@ -1056,27 +1150,37 @@ const handleSizeChangeRecord = () => {
     getShopRecord()
 }
 
-// 取消任务（仅待执行的任务可取消，执行中的任务需等其跑完）
+// 取消任务（取消只停任务、不动属性；等待恢复阶段取消则属性保持改后状态）
 const cancelTask = (row) => {
-    ElMessageBox.confirm('确定取消该任务吗？取消后任务不再执行。', '提示', {
+    const tip = row.phase === 'restore'
+        ? '取消后不再执行（含自动恢复），属性保持当前状态，是否继续？<br />取消后如需改回原属性，可在该任务的修改记录中手动恢复。'
+        : '确定取消该任务吗？取消后任务不再执行，属性不会改动。'
+    ElMessageBox.confirm(tip, '提示', {
         confirmButtonText: '确定',
         cancelButtonText: '再想想',
-        type: 'warning'
+        type: 'warning',
+        dangerouslyUseHTMLString: true
     }).then(() => {
-        doCancelTask(row.id)
+        doCancelTask(row)
     }).catch(() => { })
 }
 
-const doCancelTask = (taskId) => {
+const doCancelTask = (row) => {
+    const taskId = row.id
     request.post('/api/v1/batch-update-cat-prop/cancel-task', {
         taskId: taskId
     }).then(response => {
         if (response.data.code === 0) {
-            ElMessage.success('任务已取消')
+            if (row.phase === 'restore') {
+                ElMessage.warning('任务已取消，属性未恢复，可在修改记录中恢复')
+            } else {
+                ElMessage.success('任务已取消')
+            }
             // 取消的正是当前进度弹窗里跟踪的任务，停止轮询并提示
             if (currentTaskId.value == taskId) {
                 stopPolling()
                 currentTaskId.value = null
+                currentPhase.value = ''
                 saveCompleteMsg.value = '任务已取消'
             }
             getShopRecord()
@@ -1120,6 +1224,7 @@ onMounted(() => {
 onUnmounted(() => {
     stopPolling()
     stopRecordTimer()
+    stopCountdownTimer()
 })
 
 defineExpose({ getShopRecord })
@@ -1347,6 +1452,10 @@ defineExpose({ getShopRecord })
 
 .h {
     font-weight: 500;
+}
+
+.red {
+    color: #F56C6C;
 }
 
 .text-gray {

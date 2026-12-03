@@ -89,7 +89,7 @@
 
     <div class="btn-wrap">
         <el-button type="primary" @click="preview" :loading="loadingPreview">预览修改结果</el-button>
-        <el-button type="primary" @click="startUpdate" :disabled="tableDataPreview.length == 0">
+        <el-button type="primary" @click="startUpdate" :disabled="updatableCount === 0 && executeForm.executeMode !== 'scheduled'">
             {{ executeForm.executeMode === 'scheduled' ? '创建定时任务' : '开始修改' }}
         </el-button>
     </div>
@@ -162,7 +162,7 @@
     </el-divider>
     <el-table size="small" :data="tableDataRecord">
         <el-table-column type="index" width="50" label="序号" />
-        <el-table-column property="datetime" label="修改时间" width="150" />
+        <el-table-column property="datetime" label="创建时间" width="150" />
         <el-table-column label="状态" width="80">
             <template #default="scope">
                 <el-tag v-if="scope.row.phase === 'restore'"
@@ -257,6 +257,7 @@ import TitleShopDetail from './TitleShopDetail.vue'
 import { getItemWirelessUrl, getApproveStatus } from '@/utils/index'
 import request from '@/utils/request'
 import { useIndexMethod } from '@/composables/useIndexMethod'
+import { useAutoRestoreForm } from '@/composables/useAutoRestoreForm'
 import { Refresh, Plus, Minus } from '@element-plus/icons-vue'
 
 const props = defineProps({
@@ -300,51 +301,10 @@ const executeForm = reactive({
 })
 
 // 修改后自动恢复原标题
-const RESTORE_UNIT_MINUTES = { minute: 1, hour: 60, day: 1440 }
-const MAX_RESTORE_MINUTES = 43200 // 30 天
-const restoreForm = reactive({
-    enabled: false,
-    delayValue: 12,
-    delayUnit: 'hour'
-})
-const restoreDelayMinutes = computed(() => restoreForm.delayValue * RESTORE_UNIT_MINUTES[restoreForm.delayUnit])
-const delayMax = computed(() => Math.floor(MAX_RESTORE_MINUTES / RESTORE_UNIT_MINUTES[restoreForm.delayUnit]))
-// 切换单位时保持总时长不变
-watch(() => restoreForm.delayUnit, (unit, oldUnit) => {
-    const minutes = restoreForm.delayValue * RESTORE_UNIT_MINUTES[oldUnit]
-    restoreForm.delayValue = Math.min(delayMax.value, Math.max(1, Math.round(minutes / RESTORE_UNIT_MINUTES[unit])))
-})
-
-const restoreDelayText = () => restoreForm.delayValue + {
-    minute: '分钟', hour: '小时', day: '天'
-}[restoreForm.delayUnit]
-
-// 校验自动恢复设置
-const checkRestoreSetting = () => {
-    if (!restoreForm.enabled) {
-        return true
-    }
-    const minutes = restoreDelayMinutes.value
-    if (minutes < 1 || minutes > MAX_RESTORE_MINUTES) {
-        ElMessage.error('恢复延迟需在 1 分钟到 30 天之间')
-        return false
-    }
-    if (executeForm.executeMode === 'scheduled') {
-        const cycleMinutes = { 0: 0, 1: 1440, 2: 10080, 3: 1440, 4: 1440 }[executeForm.repeat] || 0
-        if (cycleMinutes > 0 && minutes >= cycleMinutes) {
-            ElMessage.error('恢复延迟必须小于重复周期（每天/工作日/周末 < 24 小时，每周 < 7 天）')
-            return false
-        }
-    }
-    return true
-}
-
-const buildRestoreFields = () => {
-    if (!restoreForm.enabled) {
-        return { autoRestore: false }
-    }
-    return { autoRestore: true, restoreDelayMinutes: restoreDelayMinutes.value }
-}
+const {
+    restoreForm, delayMax, restoreDelayText, checkRestoreSetting, buildRestoreFields,
+    startCountdownTimer, stopCountdownTimer, restoreRemainingText
+} = useAutoRestoreForm(executeForm)
 
 // 修改内容检查
 const checkUpdateContent = () => {
@@ -439,9 +399,8 @@ const saveCompleteMsg = ref('')
 const progressStats = reactive({ total: 0, success: 0, fail: 0, skip: 0 })
 
 const startUpdate = () => {
-    const updatableCount = getUpdatableCount()
     // 定时任务允许预览无变化时提交：任务到点执行时会按当时标题重新计算
-    if (!updatableCount && executeForm.executeMode !== 'scheduled') {
+    if (updatableCount.value === 0 && executeForm.executeMode !== 'scheduled') {
         ElMessage.error('没有可修改商品')
         return
     }
@@ -464,11 +423,11 @@ const startUpdate = () => {
         let msg = `即将创建定时任务：<br />`
         msg += `执行时间：<span class="h-b">${executeForm.taskTime}</span><br />`
         msg += `重复周期：<span class="h-b">${repeatText}</span><br />`
-        msg += `修改商品数：<span class="h-b">${updatableCount}</span> 个<br />`
+        msg += `修改商品数：<span class="h-b">${updatableCount.value}</span> 个<br />`
         if (restoreForm.enabled) {
             msg += `自动恢复：修改完成后 <span class="h-b">${restoreDelayText()}</span> 自动改回原标题<br />`
         }
-        if (!updatableCount) {
+        if (updatableCount.value === 0) {
             msg += '当前筛选结果暂无变化，任务到点执行时会按当时标题重新计算<br />'
         }
         msg += `确定创建？`
@@ -483,12 +442,12 @@ const startUpdate = () => {
         return
     }
 
-    let msg = '即将修改<span class="h-b">' + updatableCount + '</span>个商品标题'
+    let msg = '即将修改<span class="h-b">' + updatableCount.value + '</span>个商品标题'
     if (props.quotaStatus.dailyLimit > 0) {
         msg += '，批量改标题今日限额<span class="h-b">' + props.quotaStatus.dailyLimit + '</span>个'
         msg += '，已用<span class="h-b">' + props.quotaStatus.dailyUsed + '</span>'
         msg += '，剩余<span class="h-b">' + props.quotaStatus.dailyRemain + '</span>'
-        if (props.quotaStatus.dailyRemain < updatableCount) {
+        if (props.quotaStatus.dailyRemain < updatableCount.value) {
             msg += '，剩余额度不够本次修改'
             ElMessageBox.alert(msg, '提示', { dangerouslyUseHTMLString: true })
             return
@@ -511,16 +470,8 @@ const startUpdate = () => {
     }).catch(() => { })
 }
 
-// 获取可修改商品总数
-const getUpdatableCount = () => {
-    let count = 0
-    tableDataPreview.value.forEach(val => {
-        if (val.hasChange) {
-            count++
-        }
-    })
-    return count
-}
+// 可修改商品数（hasChange 的行），按钮置灰与提交校验共用
+const updatableCount = computed(() => tableDataPreview.value.filter(val => val.hasChange).length)
 
 const currentTaskId = ref(null)
 const currentPhase = ref('')
@@ -762,40 +713,6 @@ const stopRecordTimer = () => {
         clearInterval(recordTimer)
         recordTimer = null
     }
-}
-
-// 待恢复倒计时
-const now = ref(Date.now())
-let countdownTimer = null
-
-const startCountdownTimer = () => {
-    if (countdownTimer) return
-    now.value = Date.now()
-    countdownTimer = setInterval(() => {
-        now.value = Date.now()
-    }, 1000)
-}
-
-const stopCountdownTimer = () => {
-    if (countdownTimer) {
-        clearInterval(countdownTimer)
-        countdownTimer = null
-    }
-}
-
-const restoreRemainingText = (timeStr) => {
-    if (!timeStr) return ''
-    const target = new Date(timeStr.replace(/-/g, '/')).getTime()
-    if (isNaN(target)) return ''
-    const diff = target - now.value
-    if (diff <= 0) return '即将执行'
-    const totalMinutes = Math.floor(diff / 60000)
-    const days = Math.floor(totalMinutes / 1440)
-    const hours = Math.floor((totalMinutes % 1440) / 60)
-    const minutes = totalMinutes % 60
-    if (days > 0) return '剩余' + days + '天' + hours + '小时'
-    if (hours > 0) return '剩余' + hours + '小时' + minutes + '分钟'
-    return '剩余' + Math.max(minutes, 1) + '分钟'
 }
 
 onMounted(() => {

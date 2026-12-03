@@ -178,7 +178,7 @@
     </el-divider>
     <el-table size="small" :data="tableDataRecord">
         <el-table-column type="index" width="50" label="序号" />
-        <el-table-column property="datetime" label="修改时间" width="150" />
+        <el-table-column property="datetime" label="创建时间" width="150" />
         <el-table-column label="状态" width="80">
             <template #default="scope">
                 <el-tag :type="{ pending: 'warning', running: 'primary', complete: 'success', partial: 'warning', failed: 'danger', cancel: 'info' }[scope.row.status] || 'info'"

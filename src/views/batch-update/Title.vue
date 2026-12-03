@@ -123,7 +123,7 @@
             </el-form>
             <div class="btn-wrap">
                 <el-button type="primary" @click="preview" :loading="loadingPreview">预览修改结果</el-button>
-                <el-button type="primary" @click="startUpdate" :disabled="tableDataPreview.length == 0">开始修改</el-button>
+                <el-button type="primary" @click="startUpdate" :disabled="updatableCount === 0">开始修改</el-button>
             </div>
             <el-divider content-position="left">预览修改结果</el-divider>
             <el-table size="small"
@@ -168,7 +168,7 @@
             <el-divider content-position="left">修改记录</el-divider>
             <el-table size="small" :data="tableDataRecord">
                 <el-table-column type="index" width="50" label="序号" />
-                <el-table-column property="datetime" label="修改时间" width="150" />
+                <el-table-column property="datetime" label="创建时间" width="150" />
                 <el-table-column property="update_range_text" label="修改范围">
                     <template #default="scope">
                         <div v-html="scope.row.update_range_text"></div>
@@ -207,7 +207,7 @@
     </el-tabs>
 </template>
 <script setup>
-import { onMounted, ref, useTemplateRef, reactive, watch } from 'vue'
+import { onMounted, ref, useTemplateRef, reactive, computed, watch } from 'vue'
 import FormList from './FormList.vue'
 import FormShop from './components/FormShop.vue'
 import TitleListDetail from './TitleListDetail.vue'
@@ -532,16 +532,15 @@ const handleSizeChangePreview = (val) => {
 const tableDataPreview = ref([])
 // 开始修改
 const startUpdate = () => {
-    const updatableCount = getUpdatableCount()
-    if (!updatableCount) {
+    if (updatableCount.value === 0) {
         ElMessage.error('没有可修改商品')
         return
     }
-    let msg = '即将修改' + updatableCount + '个商品标题，'
+    let msg = '即将修改' + updatableCount.value + '个商品标题，'
     msg += '每天免费修改<span class="h-b">1500</span>个商品标题，'
     msg += '今天已用<span class="h-b">' + useNum.value + '</span>次，'
     msg += '剩余<span class="h-b">' + (1500 - useNum.value) + '</span>次,'
-    if ((1500 - useNum) < updatableCount) {
+    if ((1500 - useNum) < updatableCount.value) {
         msg += '剩余次数不够本次修改'
         ElMessageBox.alert(
             msg,
@@ -567,16 +566,8 @@ const startUpdate = () => {
         }).catch(() => { })
     }
 }
-// 获取可修改商品总数
-const getUpdatableCount = () => {
-    let count = 0
-    tableDataPreview.value.forEach(val => {
-        if (val.newTitle != val.title && val.newTitleLength <= 60) {
-            count++
-        }
-    })
-    return count
-}
+// 可修改商品数（标题有变化且不超长），按钮置灰与提交校验共用
+const updatableCount = computed(() => tableDataPreview.value.filter(val => val.newTitle != val.title && val.newTitleLength <= 60).length)
 // 修改进程
 const dialogProgressVisible = ref(false)
 const percentage = ref(0)
