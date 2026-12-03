@@ -193,7 +193,7 @@
         <div class="record-divider-inner">
             修改记录
             <el-tooltip content="刷新修改记录" placement="top">
-                <el-icon class="record-refresh" @click="getShopRecord">
+                <el-icon class="record-refresh" @click="getShopRecord(true)">
                     <Refresh />
                 </el-icon>
             </el-tooltip>
@@ -610,7 +610,7 @@ const tableDataRecord = ref([])
 const currentPageRecord = ref(1)
 const pageSizeRecord = ref(10)
 const totalRecord = ref(0)
-const getShopRecord = () => {
+const getShopRecord = (showSuccess = false) => {
     request.post('/api/v1/batch-update-other/get-shop-record', {
         page: currentPageRecord.value,
         pageSize: pageSizeRecord.value
@@ -622,6 +622,9 @@ const getShopRecord = () => {
             startRecordTimer()
         } else {
             stopRecordTimer()
+        }
+        if (showSuccess) {
+            ElMessage.success('修改记录已刷新')
         }
     }).catch(() => {
         // 错误已由 request.js 拦截器提示，避免重复弹

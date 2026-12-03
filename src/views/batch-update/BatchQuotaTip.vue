@@ -11,7 +11,7 @@
                 <span v-else>今日不限量</span>
                 <span class="quota-sep">·</span>
                 <span>
-                    <span v-if="scopeLabel">「{{ scopeLabel }}」</span>单次最多修改
+                    <span v-if="scopeLabel">「{{ scopeLabel }}」</span>单次任务最多支持
                     <span class="h-b">{{ singleTaskText }}</span>
                 </span>
                 <template v-if="dailyLimit > 0">
