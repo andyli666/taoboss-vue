@@ -1,7 +1,7 @@
 <template>
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="1050" @opened="handleOpened">
         <el-table :data="tableData" size="small">
-            <el-table-column property="datetime" label="创建时间" width="150" />
+            <el-table-column property="datetime" label="修改时间" width="150" />
             <el-table-column property="title" label="原标题">
                 <template #default="scope">
                     <div class="h">{{ scope.row.title }} </div>
