@@ -238,6 +238,31 @@ export const router = createRouter({
             ]
         },
         {
+            path: '/item/',
+            children: [
+                {
+                    path: 'list',
+                    components: {
+                        default: () => import('./views/item/List.vue'),
+                        aside: () => import('./views/item/Aside.vue')
+                    },
+                    meta: { title: '商品列表' }
+                },
+                {
+                    path: 'timing-list-delist',
+                    redirect: '/timing-list-delist/list'
+                },
+                {
+                    path: 'export',
+                    components: {
+                        default: () => import('./views/item/ExportItems.vue'),
+                        aside: () => import('./views/item/Aside.vue')
+                    },
+                    meta: { title: '批量导出商品' }
+                }
+            ]
+        },
+        {
             path: '/batch-update/',
             children: [
                 {
@@ -279,6 +304,14 @@ export const router = createRouter({
                         aside: () => import('./views/batch-update/components/Aside.vue')
                     },
                     meta: { title: '批量修改SKU名称' }
+                },
+                {
+                    path: 'sku-image',
+                    components: {
+                        default: () => import('./views/batch-update/sku-image/index.vue'),
+                        aside: () => import('./views/batch-update/components/Aside.vue')
+                    },
+                    meta: { title: '批量修改SKU图片' }
                 },
                 {
                     path: 'barcode',

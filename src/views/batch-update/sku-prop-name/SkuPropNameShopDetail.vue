@@ -68,7 +68,7 @@
                             <div v-else class="h">{{ scope.row.newValue || '-' }}</div>
                         </template>
                     </el-table-column>
-                    <el-table-column label="最近一次恢复信息" min-width="80">
+                    <el-table-column label="备注" min-width="80">
                         <template #default="scope">
                             <div v-if="scope.row.msg" class="msg-cell">
                                 <el-tooltip :content="scope.row.msg" placement="top" :show-after="300">

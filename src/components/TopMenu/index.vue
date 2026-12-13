@@ -1,4 +1,4 @@
-﻿<!-- src/components/TopMenu/index.vue -->
+﻿﻿<!-- src/components/TopMenu/index.vue -->
 <template>
     <header class="top-menu-header">
         <div class="menu-container">
@@ -161,12 +161,23 @@ const menuList = [
             { index: '/batch-update/price', label: '批量修改价格', icon: '🏷️', desc: '可定时执行' },
             { index: '/batch-update/stock', label: '批量修改库存', icon: '📦', desc: '可定时执行' },
             { index: '/batch-update/sku-prop-name', label: '批量修改SKU名称', icon: '🔖', desc: '可定时执行' },
+            { index: '/batch-update/sku-image', label: '批量修改SKU图片', icon: '🖼️', desc: '可定时执行' },
             { index: '/batch-update/barcode', label: '批量修改条形码', icon: '🔢', desc: '商品/SKU条形码批量修改' },
             { index: '/batch-update/cat-prop', label: '批量修改类目属性', icon: '🧩', desc: '可定时执行' },
             { index: '/batch-update/food-prop', label: '批量修改食品属性', icon: '🥫', desc: '可定时执行' },
             { index: '/batch-update/other', label: '批量修改其他', icon: '🔧', desc: '可定时执行' },
         ],
     },
+    // {
+    //     index: '/item',
+    //     label: '商品',
+    //     icon: 'Goods',
+    //     matchPrefix: '/item/',
+    //     children: [
+    //         { index: '/item/list', label: '商品列表', icon: '📦', desc: '查看、筛选并管理店铺商品' },
+    //         { index: '/item/export', label: '批量导出商品', icon: '📤', desc: '按条件批量导出商品数据' },
+    //     ],
+    // },
     {
         index: '/statistics',
         label: '分析',

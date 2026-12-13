@@ -381,7 +381,7 @@ POST /api/v1/batch-update-other/get-shop-record-details
 | `changes`    | 修改明细（失败/跳过时也返回，便于用户查看计划修改内容） |
 | `changeText` | 可选，无 changes 时的 HTML/文本兜底    |
 | `recoverNum` | 已恢复成功次数，成功页展示「已恢复成功 N 次」     |
-| `msg`        | 失败原因 / 最近一次恢复信息 / 跳过原因       |
+| `msg`        | 失败原因 / 备注 / 跳过原因       |
 
 ***
 

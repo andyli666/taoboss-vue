@@ -23,6 +23,11 @@ export const getItemWirelessUrl = (itemId) => {
     return 'https://h5.m.taobao.com/awp/core/detail.htm?id=' + itemId
 }
 
+//获取商品链接
+export const getItemUrl = (itemId) => {
+    return 'http://item.taobao.com/item.htm?id=' + itemId
+}
+
 //获取店铺分类的无线链接
 export const getSellerCatWirelessUrl = (sid, sellerId, cid) => {
     return `https://market.m.taobao.com/app/tb-source-app/shop-auction/pages/auction?sellerId=${sellerId}&shopId=${sid}&from=category&wirelessShopCategoryList=${cid}&wh_weex=true&wx_navbar_hidden=true&wx_navbar_transparent=true`
@@ -131,6 +136,12 @@ const copyTextFallback = (text, done) => {
     document.execCommand('copy')
     document.body.removeChild(textarea)
     done()
+}
+
+// 图片缩略图：alicdn 图片支持 _宽x高.jpg 后缀裁剪，其他域名原样返回
+export const getPictureThumbUrl = (url, size = '120x120') => {
+    if (!url) return ''
+    return String(url).includes('alicdn.com') ? `${url}_${size}.jpg` : url
 }
 
 // 获得字符串实际长度，中文2，英文1
