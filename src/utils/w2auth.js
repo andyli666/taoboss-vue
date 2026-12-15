@@ -10,7 +10,10 @@ const w2AuthUrl = ref('')
 let w2CheckTimer = null
 let w2CheckStart = 0
 let passCallback = null // 授权通过后自动继续的回调
+let w2AuthWin = null // 授权弹窗窗口引用（授权成功后主动关闭，避免弹窗停在业务页）
 const W2_CHECK_TIMEOUT = 10 * 60 * 1000 // 授权检测超时：10 分钟
+// 授权弹窗的 window.name：Auth.vue 回调页据此判断“授权完成后直接关窗”
+export const W2_AUTH_WINDOW_NAME = 'w2authPopup'
 
 /**
  * 预检 W2 授权：有效返回 true；过期弹授权弹窗并轮询，授权成功后自动执行 onPass
@@ -54,6 +57,7 @@ export const checkW2Once = async (manual) => {
         if (st.valid) {
             stopW2Check()
             w2AuthVisible.value = false
+            closeW2AuthWin()
             ElMessage.success('授权成功，继续执行')
             if (passCallback) {
                 const cb = passCallback
@@ -73,7 +77,17 @@ export const goW2Auth = () => {
         ElMessage.warning('未配置授权地址，请通过原有的淘宝授权入口重新授权')
         return
     }
-    window.open(w2AuthUrl.value, '_blank')
+    // 淘宝回调固定为后端配置的 redirect_uri，无法改为“回调即关闭”；
+    // 这里用固定 window.name 打开，配合 Auth.vue 在授权完成后直接关窗
+    w2AuthWin = window.open(w2AuthUrl.value, W2_AUTH_WINDOW_NAME)
+}
+
+// 关闭授权弹窗（兜底：回调页不是 Auth.vue 时由轮询检测到授权成功后关闭）
+const closeW2AuthWin = () => {
+    if (w2AuthWin && !w2AuthWin.closed) {
+        w2AuthWin.close()
+    }
+    w2AuthWin = null
 }
 
 export const stopW2Check = () => {

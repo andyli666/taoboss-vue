@@ -162,6 +162,7 @@ const menuList = [
             { index: '/batch-update/stock', label: '批量修改库存', icon: '📦', desc: '可定时执行' },
             { index: '/batch-update/sku-prop-name', label: '批量修改SKU名称', icon: '🔖', desc: '可定时执行' },
             { index: '/batch-update/sku-image', label: '批量修改SKU图片', icon: '🖼️', desc: '可定时执行' },
+            // { index: '/batch-update/sku-add', label: '批量增加SKU', icon: '➕', desc: '按商品规格批量新增SKU，可定时执行' },
             { index: '/batch-update/barcode', label: '批量修改条形码', icon: '🔢', desc: '商品/SKU条形码批量修改' },
             { index: '/batch-update/cat-prop', label: '批量修改类目属性', icon: '🧩', desc: '可定时执行' },
             { index: '/batch-update/food-prop', label: '批量修改食品属性', icon: '🥫', desc: '可定时执行' },
@@ -197,13 +198,6 @@ const menuList = [
         children: [
             { index: '/statistics/order-profit', label: '订单&利润统计', icon: '💰', desc: '按订单统计成本及利润' },
             { index: '/statistics/item-sales-analysis', label: '商品&利润统计', icon: '🏆', desc: '按商品/SKU统计成本及利润' },
-        ],
-    },
-    {
-        index: '/cost',
-        label: '成本',
-        icon: 'Coin',
-        children: [
             { index: '/cost/item-cost-manage', label: '商品成本配置', icon: '📦', desc: '批量设置商品/SKU成本' },
             { index: '/cost/freight-cost-config', label: '运费成本配置', icon: '🚚', desc: '配置运费计算方式和价格规则' },
             { index: '/cost/expense', label: '支出明细', icon: '💳', desc: '支付宝/微信流水导入' },

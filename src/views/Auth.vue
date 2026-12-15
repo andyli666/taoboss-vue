@@ -4,6 +4,7 @@ import request from '@/utils/request'
 import { onMounted, reactive } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSellerStore } from '@/stores/seller'
+import { W2_AUTH_WINDOW_NAME } from '@/utils/w2auth'
 
 // 登录验证callback url
 const route = useRoute()
@@ -20,6 +21,11 @@ const saveToken = (response) => {
     sessionStorage.setItem('isLoggedIn', true)
     sessionStorage.setItem('sellerType', user.seller_type)
     // ElMessage.success('登录成功')
+    // W2 改价授权弹窗（w2auth.js 打开）：授权完成即关闭窗口，不跳转业务页
+    if (window.name === W2_AUTH_WINDOW_NAME) {
+        window.close()
+        return
+    }
     const redirectPath = sessionStorage.getItem('redirectPath')
     // console.log('loginredirectPath',redirectPath)
     if (redirectPath) {

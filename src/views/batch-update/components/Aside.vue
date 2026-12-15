@@ -9,6 +9,7 @@
       <el-menu-item index="/batch-update/stock">修改库存</el-menu-item>
       <el-menu-item index="/batch-update/sku-prop-name">修改SKU名称</el-menu-item>
       <el-menu-item index="/batch-update/sku-image">修改SKU图片</el-menu-item>
+      <el-menu-item index="/batch-update/sku-add">增加SKU</el-menu-item>
       <el-menu-item index="/batch-update/barcode">修改条形码</el-menu-item>
       <el-menu-item index="/batch-update/cat-prop">修改类目属性</el-menu-item>
       <el-menu-item index="/batch-update/food-prop">修改食品属性</el-menu-item>

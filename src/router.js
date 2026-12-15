@@ -314,6 +314,14 @@ export const router = createRouter({
                     meta: { title: '批量修改SKU图片' }
                 },
                 {
+                    path: 'sku-add',
+                    components: {
+                        default: () => import('./views/batch-update/sku-add/index.vue'),
+                        aside: () => import('./views/batch-update/components/Aside.vue')
+                    },
+                    meta: { title: '批量增加SKU' }
+                },
+                {
                     path: 'barcode',
                     components: {
                         default: () => import('./views/batch-update/barcode/index.vue'),

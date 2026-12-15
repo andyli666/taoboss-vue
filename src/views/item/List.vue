@@ -135,8 +135,9 @@
     <div class="toolbar">
       <el-checkbox :model-value="allSelected" :indeterminate="indeterminate" @change="handleSelectAll" />
       <span class="selected-count">已选 {{ selection.length }}个</span>
-      <el-button size="default" :disabled="!selection.length" @click="handleBatch('list')">批量上架</el-button>
-      <el-button size="default" :disabled="!selection.length" @click="handleBatch('delist')">批量下架</el-button>
+      <el-button v-if="status === 'onsale'" size="default" :disabled="!selection.length"
+        @click="handleBatch('delist')">批量下架</el-button>
+      <el-button v-else size="default" :disabled="!selection.length" @click="handleBatch('list')">批量上架</el-button>
       <el-dropdown trigger="click" :disabled="!selection.length" @command="handleBatchModify">
         <el-button size="default" :disabled="!selection.length">
           批量修改
@@ -259,7 +260,40 @@
         </template>
       </el-table-column>
 
-      <el-table-column prop="delistTime" label="时间" width="164" sortable="custom">
+      <el-table-column prop="delistTime" width="164">
+        <template #header>
+          <el-popover v-model:visible="timeSortVisible" trigger="click" placement="bottom-start" :width="164">
+            <template #reference>
+              <span class="time-sort-trigger" :class="{ active: activeTimeSort }">
+                <span>{{ timeSortLabel }}</span>
+                <el-icon class="time-sort-arrow">
+                  <ArrowUp v-if="activeTimeSort && sortState.order === 'asc'" />
+                  <ArrowDown v-else-if="activeTimeSort" />
+                  <Sort v-else />
+                </el-icon>
+              </span>
+            </template>
+            <div class="time-sort-panel">
+              <div v-for="opt in timeSortOptions" :key="opt.prop" class="time-sort-item">
+                <span class="time-sort-name">{{ opt.label }}</span>
+                <span class="time-sort-actions">
+                  <span class="time-sort-btn" :class="{ active: isTimeSort(opt.prop, 'asc') }" title="升序"
+                    @click="applyTimeSort(opt.prop, 'asc')">
+                    <el-icon>
+                      <ArrowUp />
+                    </el-icon>
+                  </span>
+                  <span class="time-sort-btn" :class="{ active: isTimeSort(opt.prop, 'desc') }" title="降序"
+                    @click="applyTimeSort(opt.prop, 'desc')">
+                    <el-icon>
+                      <ArrowDown />
+                    </el-icon>
+                  </span>
+                </span>
+              </div>
+            </div>
+          </el-popover>
+        </template>
         <template #default="{ row }">
           <div class="time-cell">
             <div>创建 {{ row.created || '—' }}</div>
@@ -309,7 +343,7 @@
 import { computed, onMounted, reactive, ref, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, ArrowUp, CopyDocument, Edit, Refresh } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowUp, CopyDocument, Edit, Refresh, Sort } from '@element-plus/icons-vue'
 import { batchListDelist, getItemList, getPostageTemplates, getSellerCats, refreshItems, refreshPostageTemplates } from '@/api/item'
 import { copyText, formatMoney, getItemUrl, getPictureThumbUrl } from '@/utils/index'
 
@@ -332,6 +366,17 @@ const selection = ref([])
 const shopCategories = ref([])
 const sortState = reactive({ prop: '', order: '' })
 const tableRef = useTemplateRef('tableRef')
+
+// 时间列排序：支持按创建/修改/上架/下架时间切换字段与升降序
+const timeSortOptions = [
+  { prop: 'created', label: '创建时间' },
+  { prop: 'modified', label: '修改时间' },
+  { prop: 'listTime', label: '上架时间' },
+  { prop: 'delistTime', label: '下架时间' }
+]
+const timeSortVisible = ref(false)
+const activeTimeSort = computed(() => timeSortOptions.some(opt => opt.prop === sortState.prop))
+const timeSortLabel = computed(() => timeSortOptions.find(opt => opt.prop === sortState.prop)?.label || '时间')
 
 // 文本类筛选：matchMode 为固定匹配模式，模糊 = 模糊匹配，精准 = 精确匹配
 const textFilters = [
@@ -547,6 +592,23 @@ const handleSortChange = ({ prop, order }) => {
     sortState.prop = prop
     sortState.order = order === 'ascending' ? 'asc' : 'desc'
   }
+  currentPage.value = 1
+  loadList()
+}
+
+const isTimeSort = (prop, order) => sortState.prop === prop && sortState.order === order
+
+// 时间列排序：再次点击已选中的方向则取消排序
+const applyTimeSort = (prop, order) => {
+  tableRef.value?.clearSort()
+  if (isTimeSort(prop, order)) {
+    sortState.prop = ''
+    sortState.order = ''
+  } else {
+    sortState.prop = prop
+    sortState.order = order
+  }
+  timeSortVisible.value = false
   currentPage.value = 1
   loadList()
 }
@@ -1020,6 +1082,74 @@ onMounted(() => {
 
 .time-cell div {
   white-space: nowrap;
+}
+
+/* ===== 时间列排序 ===== */
+.time-sort-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.2s;
+}
+
+.time-sort-trigger:hover,
+.time-sort-trigger.active {
+  color: #0089FA;
+}
+
+.time-sort-arrow {
+  font-size: 12px;
+}
+
+.time-sort-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.time-sort-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 2px 0 6px;
+  border-radius: 4px;
+}
+
+.time-sort-item:hover {
+  background: #F5F7FA;
+}
+
+.time-sort-name {
+  font-size: 13px;
+  color: #4E5969;
+}
+
+.time-sort-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.time-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  font-size: 12px;
+  color: #A9B2BD;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s;
+}
+
+.time-sort-btn:hover,
+.time-sort-btn.active {
+  color: #0089FA;
+  background: #E8F3FF;
 }
 
 .ops-cell {

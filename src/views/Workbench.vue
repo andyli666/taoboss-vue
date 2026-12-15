@@ -274,6 +274,7 @@ const batchModules = [
     { name: '修改库存', desc: '按范围统一设置商品/SKU 库存', icon: '📦', path: '/batch-update/stock' },
     { name: '修改SKU名称', desc: '批量替换 SKU 规格名', icon: '🔖', path: '/batch-update/sku-prop-name' },
     { name: '修改SKU图片', desc: '批量替换 SKU 图片', icon: '🖼️', path: '/batch-update/sku-image' },
+    { name: '增加SKU', desc: '按商品规格批量新增SKU', icon: '➕', path: '/batch-update/sku-add' },
     { name: '修改条形码', desc: '批量修改商品/SKU条形码', icon: '🔢', path: '/batch-update/barcode' },
     { name: '修改类目属性', desc: '按模板商品统一填写属性', icon: '🧩', path: '/batch-update/cat-prop' },
     { name: '修改食品属性', desc: '保质期、产地等批量填写', icon: '🥫', path: '/batch-update/food-prop' },

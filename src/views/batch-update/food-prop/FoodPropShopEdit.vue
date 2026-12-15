@@ -214,10 +214,10 @@
         <el-progress :text-inside="true" :stroke-width="26" :percentage="percentage" />
         <div class="percent-tip">
             <div class="progress-stats">
-                <span>总商品：<b>{{ progressStats.total }}</b></span>
-                <span class="stat-success">成功：<b>{{ progressStats.success }}</b></span>
-                <span class="stat-fail">失败：<b>{{ progressStats.fail }}</b></span>
-                <span class="stat-skip">跳过：<b>{{ progressStats.skip }}</b></span>
+                <span>{{ progressUnit.totalLabel }}：<b>{{ progressStats.total }}</b>{{ progressUnit.suffix }}</span>
+                <span class="stat-success">成功：<b>{{ progressStats.success }}</b>{{ progressUnit.suffix }}</span>
+                <span class="stat-fail">失败：<b>{{ progressStats.fail }}</b>{{ progressUnit.suffix }}</span>
+                <span class="stat-skip">跳过：<b>{{ progressStats.skip }}</b>{{ progressUnit.suffix }}</span>
             </div>
             <div>{{ saveCompleteMsg }}</div>
             <div v-if="currentTaskId" class="task-bg-tip">
@@ -641,7 +641,13 @@ const formShopChange = () => {
 const dialogProgressVisible = ref(false)
 const percentage = ref(0)
 const saveCompleteMsg = ref('')
-const progressStats = reactive({ total: 0, success: 0, fail: 0, skip: 0 })
+const progressStats = reactive({ total: 0, success: 0, fail: 0, skip: 0, unit: 'item' })
+
+// 进度口径：row=明细行（条），item=商品（个商品）；每次以接口响应为准，不缓存上一次的值
+const progressUnit = computed(() => {
+    const isRow = progressStats.unit === 'row'
+    return { isRow, totalLabel: isRow ? '总明细' : '总商品', suffix: isRow ? ' 条' : '' }
+})
 const currentTaskId = ref(null)
 const pollTimer = ref(null)
 
@@ -724,12 +730,19 @@ const startPolling = (taskId) => {
                 params: { task_id: taskId }
             })
             const data = response.data.data
+            // 口径每次以响应为准：row=明细行（条），item 或字段缺失=商品（兼容旧版本）
+            const isRow = data.unit === 'row'
+            progressStats.unit = isRow ? 'row' : 'item'
             progressStats.total = data.total || 0
             progressStats.success = data.success || 0
             progressStats.fail = data.fail || 0
             progressStats.skip = data.skip || 0
+            // 明细行口径下进度按 (success+fail) / total 计算
+            const rowPercentage = progressStats.total > 0
+                ? Math.min(100, Math.round((progressStats.success + progressStats.fail) / progressStats.total * 100))
+                : 0
             if (data.status === 'running') {
-                percentage.value = data.progress
+                percentage.value = isRow ? rowPercentage : data.progress
             } else if (data.status === 'complete') {
                 percentage.value = 100
                 saveCompleteMsg.value = data.message
@@ -738,7 +751,7 @@ const startPolling = (taskId) => {
                 getShopRecord()
                 emit('refreshQuota')
             } else if (data.status === 'error') {
-                percentage.value = data.progress
+                percentage.value = isRow ? rowPercentage : data.progress
                 saveCompleteMsg.value = data.message
                 stopPolling()
                 currentTaskId.value = null
@@ -759,6 +772,7 @@ const doStartUpdate = async () => {
     progressStats.success = 0
     progressStats.fail = 0
     progressStats.skip = 0
+    progressStats.unit = 'item'
     try {
         const response = await request.post('/api/v1/batch-update-food-prop/create-task', {
             filterForm: formShopRef.value.form,
@@ -786,6 +800,7 @@ const handleTaskCreated = (taskId) => {
     progressStats.success = 0
     progressStats.fail = 0
     progressStats.skip = 0
+    progressStats.unit = 'item'
     currentTaskId.value = taskId
     getShopRecord()
     startPolling(taskId)
