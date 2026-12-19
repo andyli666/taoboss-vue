@@ -228,7 +228,6 @@ const handleBlur = () => {
 
 .cvp-panel {
     display: flex;
-    height: 300px;
     position: relative;
 }
 

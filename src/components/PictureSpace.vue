@@ -162,15 +162,17 @@ const getPayload = (response) => {
 }
 
 const getCategories = () => {
-    getPictureCategories().then((response) => {
+    return getPictureCategories().then((response) => {
         const data = getPayload(response)
         if (!data) {
-            return
+            return false
         }
         categoryTree.value = buildCategoryTree(data.picture_categories || [])
         categoryTreeRef.value?.setCurrentKey(null)
+        return true
     }).catch((error) => {
         console.error('获取图片空间分类失败', error)
+        return false
     })
 }
 
@@ -196,10 +198,12 @@ const getPictures = async (retried = false) => {
             pageNo.value -= 1
             await getPictures(true)
         }
+        return true
     } catch (error) {
         pictures.value = []
         hasNext.value = false
         console.error('获取图片空间图片失败', error)
+        return false
     } finally {
         loading.value = false
     }
@@ -302,14 +306,21 @@ const handleUploadError = () => {
     ElMessage.error('上传失败')
 }
 
-// 打开对话框时重置状态并加载数据
+// 首次打开时加载数据；之后再次打开沿用上次的分类、页码和图片列表，不重复刷新
+const loaded = ref(false)
 const handleOpened = () => {
+    clearSelection()
+    if (loaded.value) {
+        categoryTreeRef.value?.setCurrentKey(currentCategoryId.value === null ? null : String(currentCategoryId.value))
+        return
+    }
     categoryKeyword.value = ''
     currentCategoryId.value = null
     pageNo.value = 1
-    clearSelection()
-    getCategories()
-    getPictures()
+    Promise.all([getCategories(), getPictures()]).then(([categoriesOk, picturesOk]) => {
+        // 全部加载成功后才标记，避免首次请求失败后再打开无法重试
+        loaded.value = categoriesOk && picturesOk
+    })
 }
 
 // 确定：单选返回图片URL字符串，多选返回URL数组

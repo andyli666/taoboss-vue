@@ -176,6 +176,12 @@ export const router = createRouter({
             meta: { title: '页面访问统计', hideAside: true }
         },
         {
+            path: '/admin/knowledge',
+            name: 'KnowledgeBase',
+            component: () => import('./views/admin/KnowledgeBase.vue'),
+            meta: { title: '知识库文档管理', hideAside: true }
+        },
+        {
             path: '/freight/',
             children: [
                 {

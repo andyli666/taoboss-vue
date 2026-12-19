@@ -4,7 +4,7 @@
     <el-table :data="tableData" row-key="id" ref="tableRef" @sort-change="handleSortChange">
         <el-table-column type="index" width="50" label="" :index="indexMethod" />
         <el-table-column type="selection" width="45" class-name="col-check" :reserve-selection="true" />
-        <el-table-column width="250">
+        <el-table-column min-width="210">
             <template #header>
                 <el-button size="small" type="primary" plain @click="batchSave()" :loading="batchSaveLoading">
                     {{ batchSaveLoading ? '保存中' : '批量保存修改' }}
@@ -28,33 +28,62 @@
                 </div>
             </template>
         </el-table-column>
-        <el-table-column label="已有SKU" min-width="220">
+        <el-table-column label="已有SKU" min-width="230">
             <template #default="scope">
-                <div v-if="scope.row.skus && scope.row.skus.length">
-                    <div v-for="(sku, skuIdx) in scope.row.skus" :key="skuIdx" class="sku-block">
-                        <div v-for="(prop, propIdx) in ensureSkuProps(sku)" :key="propIdx" class="attr-line">
-                            {{ prop.propName }}:{{ prop.propValue }}
-                        </div>
-                        <div class="attr-line gray-tip">
-                            价格:{{ Number(sku.price || 0).toFixed(2) }} 库存:{{ sku.quantity ?? 0 }}
-                        </div>
-                    </div>
-                </div>
+                <table v-if="scope.row.skuTable && scope.row.skuTable.rows.length" class="sku-table">
+                    <thead>
+                        <tr>
+                            <th v-for="col in scope.row.skuTable.columns" :key="col">{{ col }}</th>
+                            <th>价格</th>
+                            <th>库存</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="(item, rowIdx) in scope.row.skuTable.rows" :key="rowIdx">
+                            <template v-for="(col, colIdx) in scope.row.skuTable.columns" :key="colIdx">
+                                <td v-if="item.spans[colIdx]" :rowspan="item.spans[colIdx]"
+                                    :class="{ 'edge-b': rowIdx + item.spans[colIdx] === scope.row.skuTable.rows.length }">
+                                    {{ item.map[col] || '-' }}
+                                </td>
+                            </template>
+                            <td class="num"
+                                :class="{ 'edge-b': rowIdx === scope.row.skuTable.rows.length - 1 }">
+                                {{ Number(item.sku.price || 0).toFixed(2) }}
+                            </td>
+                            <td class="num"
+                                :class="{ 'edge-b': rowIdx === scope.row.skuTable.rows.length - 1 }">
+                                {{ item.sku.quantity ?? 0 }}
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
                 <div v-else class="gray-tip">无SKU</div>
             </template>
         </el-table-column>
-        <el-table-column label="新增SKU" min-width="320">
+        <el-table-column label="新增SKU" min-width="230">
             <template #default="scope">
                 <div v-if="scope.row.newSkus && scope.row.newSkus.length">
                     <div v-for="(sku, idx) in scope.row.newSkus" :key="idx" class="sku-block">
                         <div class="attr-line">
+                            <el-tooltip v-for="(img, imgIdx) in skuValueImages(sku)" :key="imgIdx"
+                                :content="img.tip + ' 属性图'" placement="top" :show-after="200">
+                                <el-image :src="getPictureThumbUrl(img.url, '40x40')" fit="cover" class="sku-thumb"
+                                    :preview-src-list="[img.url]" preview-teleported lazy />
+                            </el-tooltip>
                             <span class="sku-new" :title="sku.propertiesName">{{ sku.propertiesName }}</span>
                             <el-button link type="danger" class="ml-5" @click="removeNewSku(scope.row, idx)">删除</el-button>
                         </div>
-                        <div class="attr-line gray-tip">
-                            价格:{{ Number(sku.price || 0).toFixed(2) }} 库存:{{ sku.quantity ?? 0 }}
-                            <template v-if="sku.outerId"> 编码:{{ sku.outerId }}</template>
-                            <template v-if="sku.barcode"> 条码:{{ sku.barcode }}</template>
+                        <div v-if="newSkuFieldItems(scope.row, sku).length" class="attr-line gray-tip sku-field-line">
+                            <span v-for="item in newSkuFieldItems(scope.row, sku)" :key="item.id" class="sku-field-item">
+                                <template v-if="item.image">
+                                    {{ item.name }}:
+                                    <el-tooltip :content="item.name" placement="top" :show-after="200">
+                                        <el-image :src="getPictureThumbUrl(item.image, '40x40')" fit="cover"
+                                            class="sku-thumb" :preview-src-list="[item.image]" preview-teleported lazy />
+                                    </el-tooltip>
+                                </template>
+                                <template v-else>{{ item.name }}:{{ item.value }}</template>
+                            </span>
                         </div>
                     </div>
                 </div>
@@ -62,8 +91,8 @@
                 <el-tooltip :disabled="canAddSku(scope.row)" placement="top"
                     :content="scope.row.propsMsg || '未读取到该商品的销售属性，请重新读取'">
                     <span>
-                        <el-button size="small" plain :disabled="!canAddSku(scope.row)"
-                            @click="openAddSku(scope.row)">添加SKU</el-button>
+                        <el-button size="small" plain :disabled="!canAddSku(scope.row) || scope.row.loading"
+                            @click="openAddMultiSku(scope.row)">添加SKU</el-button>
                     </span>
                 </el-tooltip>
                 <el-button v-if="scope.row.propsStatus && scope.row.propsStatus !== 'ok'" link type="primary"
@@ -71,9 +100,10 @@
                     @click="reloadProps(scope.row)">重新读取</el-button>
             </template>
         </el-table-column>
-        <el-table-column label="状态" width="110">
+        <el-table-column label="状态" width="90">
             <template #default="scope">
-                <el-text v-if="scope.row.updateStatus == 'success'" type="success" size="small">增加成功</el-text>
+                <el-text v-if="scope.row.loading" type="info" size="small">保存中</el-text>
+                <el-text v-else-if="scope.row.updateStatus == 'success'" type="success" size="small">增加成功</el-text>
                 <el-tooltip v-else-if="scope.row.updateStatus == 'fail'"
                     :content="'增加出错：' + (scope.row.failMsg || '')" placement="top" :show-after="200">
                     <el-text type="danger" size="small">增加失败</el-text>
@@ -91,24 +121,29 @@
             </template>
         </el-table-column>
     </el-table>
-    <div class="gray-tip table-tip">提示：新增SKU的销售属性值按每个商品的销售属性动态读取，不同商品可选的属性值可能不同。</div>
+    <div class="gray-tip table-tip">提示：新增SKU的销售属性值按每个商品的销售属性动态读取，不同商品可选的属性值可能不同；添加后需点击「保存修改」或勾选后点击「批量保存修改」才会保存。</div>
     <el-pagination @current-change="handleCurrentChange" @size-change="handleSizeChange"
         :current-page="currentPage" v-model:page-size="pageSize" :page-sizes="[10, 50, 100]"
         layout="total, sizes, prev, pager, next, jumper" :total="total">
     </el-pagination>
     <SkuAddListDetail ref="detailRef" :numIid="detailNumIid" @recovered="handleRecovered" />
-    <SkuAddSkuDialog ref="skuDialogRef" :saleProps="editingRow ? editingRow.saleProps : []"
-        :existingKeys="editingExistingKeys" @confirm="handleSkuConfirm" />
+    <SkuAddSkuMultiDialog ref="skuMultiDialogRef" :saleProps="editingRow ? editingRow.saleProps : []"
+        :dependFields="editingRow ? editingRow.dependFields : []"
+        :skuFields="editingRow ? editingRow.skuFields : []"
+        :existingKeys="editingExistingKeys" @confirm="handleSkuMultiConfirm" />
 </template>
 <script setup>
 import { computed, ref, useTemplateRef } from 'vue'
 import FormList from '../FormList.vue'
 import SkuAddListDetail from './SkuAddListDetail.vue'
-import SkuAddSkuDialog from './SkuAddSkuDialog.vue'
+import SkuAddSkuMultiDialog from './SkuAddSkuMultiDialog.vue'
 import { getItemWirelessUrl, getApproveStatus, getPictureThumbUrl } from '@/utils/index'
 import request from '@/utils/request'
 import { useIndexMethod } from '@/composables/useIndexMethod'
-import { parsePropertiesText, comboKey } from './skuAddSchema'
+import {
+    parsePropertiesText, comboKey, DEFAULT_SKU_FIELDS,
+    normalizeSkuFields, normalizeDependFields, resolveSkuField
+} from './skuAddSchema'
 
 defineProps({
     quotaStatus: Object
@@ -142,6 +177,99 @@ const ensureSkuProps = (sku) => {
     return sku.propLines
 }
 
+// 新增SKU参数展示值：按字段控件类型格式化（数值按精度、选项取文案、图片不展示原始URL）
+const formatSkuFieldValue = (field, value) => {
+    if (field.control === 'image') {
+        return '已设置'
+    }
+    if (field.control === 'select' || field.control === 'radio') {
+        const option = (field.options || []).find(opt => String(opt.value) === String(value))
+        return option ? option.label : String(value)
+    }
+    if (field.control === 'number') {
+        const precision = field.rules?.precision
+        if (precision !== null && precision !== undefined && Number.isFinite(Number(value))) {
+            return Number(value).toFixed(precision)
+        }
+        return String(value)
+    }
+    return String(value)
+}
+
+// 新增SKU的销售属性图：选中的属性值带图时内联展示缩略图
+const skuValueImages = (sku) => (sku?.values || [])
+    .filter(item => item && item.img)
+    .map(item => ({ url: item.img, tip: item.propName + ':' + item.propValue }))
+
+// 新增SKU参数项：按后端返回的 skuFields 动态生成，依赖条件不满足或选填为空的字段不展示
+const newSkuFieldItems = (row, sku) => {
+    const context = {}
+    normalizeDependFields(row.dependFields || []).forEach(dep => {
+        context[dep.id] = dep.value
+    })
+    const fields = row.skuFields?.length ? row.skuFields : DEFAULT_SKU_FIELDS
+    return fields
+        .map(field => resolveSkuField(field, context))
+        .filter(field => field.visible !== false)
+        .map(field => {
+            const raw = sku.fields && Object.prototype.hasOwnProperty.call(sku.fields, field.id)
+                ? sku.fields[field.id]
+                : (field.legacyKey ? sku[field.legacyKey] : sku[field.id])
+            const empty = raw === null || raw === undefined || raw === ''
+            if (empty && !field.required) {
+                return null
+            }
+            return {
+                id: field.id,
+                name: field.name,
+                value: empty ? '-' : formatSkuFieldValue(field, raw),
+                // 图片类字段（如SKU搜索主图）保留图片地址，列表内联展示缩略图
+                image: !empty && field.control === 'image' ? String(raw) : ''
+            }
+        })
+        .filter(Boolean)
+}
+
+// 已有SKU按表格整理：列为销售属性名并集 + 价格/库存；属性值相同的相邻行记录合并行数（rowspan）
+const buildSkuTable = (skus = []) => {
+    const columns = []
+    const rows = skus.map(sku => {
+        const map = {}
+        ensureSkuProps(sku).forEach(prop => {
+            map[prop.propName] = prop.propValue
+            if (columns.indexOf(prop.propName) === -1) {
+                columns.push(prop.propName)
+            }
+        })
+        return { sku, map, spans: [] }
+    })
+    // 按属性值排序，保证相同属性值的行相邻，才能合并单元格
+    rows.sort((a, b) => {
+        for (const col of columns) {
+            const diff = String(a.map[col] ?? '').localeCompare(String(b.map[col] ?? ''), 'zh')
+            if (diff !== 0) return diff
+        }
+        return 0
+    })
+    // 同一属性列内，只有前缀属性（前面的列）都相同的连续行才合并，避免跨父分组误合并
+    const sameGroup = (a, b, colIdx) => columns
+        .slice(0, colIdx + 1)
+        .every(col => String(a.map[col] ?? '') === String(b.map[col] ?? ''))
+    columns.forEach((col, colIdx) => {
+        let start = 0
+        while (start < rows.length) {
+            let end = start + 1
+            while (end < rows.length && sameGroup(rows[start], rows[end], colIdx)) end++
+            rows[start].spans[colIdx] = end - start
+            for (let i = start + 1; i < end; i++) {
+                rows[i].spans[colIdx] = 0
+            }
+            start = end
+        }
+    })
+    return { columns, rows }
+}
+
 // 数据查询完成
 const tableData = ref([])
 const handleLoaded = (data, totalNum) => {
@@ -153,12 +281,15 @@ const handleLoaded = (data, totalNum) => {
         item.failMsg = null
         item.loading = false
         item.saleProps = []
+        item.dependFields = []
+        item.skuFields = []
         item.propsStatus = ''
         item.propsMsg = ''
         item.propsLoading = false
         ;(item.skus || []).forEach(sku => {
             sku.propLines = parsePropertiesText(sku.properties_name || '')
         })
+        item.skuTable = buildSkuTable(item.skus || [])
     })
     tableData.value = data
     total.value = totalNum
@@ -195,6 +326,8 @@ const loadItemProps = (rows) => {
             item.propsStatus = info.status || 'ok'
             item.propsMsg = info.msg || ''
             item.saleProps = info.saleProps || []
+            item.dependFields = info.dependFields || []
+            item.skuFields = normalizeSkuFields(info.skuFields || [])
         })
     }).catch(() => {
         // 错误已由 request.js 拦截器提示，避免重复弹
@@ -223,6 +356,8 @@ const reloadProps = (row) => {
         row.propsStatus = info.status || 'ok'
         row.propsMsg = info.msg || ''
         row.saleProps = info.saleProps || []
+        row.dependFields = info.dependFields || []
+        row.skuFields = normalizeSkuFields(info.skuFields || [])
         if (row.propsStatus === 'ok' && row.saleProps.length) {
             ElMessage.success('销售属性已重新读取')
         } else {
@@ -240,7 +375,6 @@ const indexMethod = (index) => {
 }
 
 // 新增SKU弹窗
-const skuDialogRef = useTemplateRef('skuDialogRef')
 const editingRow = ref(null)
 
 const canAddSku = (row) => row.propsStatus === 'ok' && (row.saleProps || []).length > 0
@@ -254,16 +388,19 @@ const editingExistingKeys = computed(() => {
     return keys
 })
 
-const openAddSku = (row) => {
+const skuMultiDialogRef = useTemplateRef('skuMultiDialogRef')
+
+const openAddMultiSku = (row) => {
     editingRow.value = row
-    skuDialogRef.value.dialogVisible = true
+    skuMultiDialogRef.value.dialogVisible = true
 }
 
-const handleSkuConfirm = (sku) => {
-    if (!editingRow.value) return
-    editingRow.value.newSkus.push(sku)
-    editingRow.value.updateStatus = ''
-    editingRow.value.failMsg = null
+const handleSkuMultiConfirm = (skus) => {
+    const row = editingRow.value
+    if (!row) return
+    row.newSkus.push(...skus)
+    row.updateStatus = ''
+    row.failMsg = null
     editingRow.value = null
 }
 
@@ -280,8 +417,10 @@ const resolveLiveRow = (row) => {
 }
 
 // 提交给后端的SKU：只传属性名+值名，pid/vid 由后端按商品最新 schema 解析
+// fields 为销售规格参数（含SKU搜索主图等非旧字段名参数），需一并提交
 const buildSaveSku = (sku) => ({
     values: sku.values,
+    fields: sku.fields || {},
     price: sku.price,
     quantity: sku.quantity,
     outerId: sku.outerId,
@@ -303,6 +442,7 @@ const mergeSavedSkus = (row) => {
         })
     })
     row.newSkus = []
+    row.skuTable = buildSkuTable(row.skus)
     row.updateStatus = 'success'
     row.failMsg = null
 }
@@ -314,6 +454,7 @@ const save = (row) => {
         ElMessage.error('请先添加要新增的SKU')
         return
     }
+    if (liveRow.loading) return
     liveRow.loading = true
     request.post('/api/v1/batch-update-sku-add/save-list-detail', {
         numIid: liveRow.num_iid,
@@ -465,10 +606,56 @@ const handleRecovered = () => {
     line-height: 1.6;
 }
 
+.sku-field-line {
+    flex-wrap: wrap;
+    gap: 0 8px;
+}
+
 .sku-block+.sku-block {
     margin-top: 6px;
     padding-top: 6px;
     border-top: 1px dashed #ebeef5;
+}
+
+/* 已有SKU表格：属性值相同的单元格通过 rowspan 合并 */
+.sku-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #606266;
+}
+
+.sku-table th,
+.sku-table td {
+    /* 只保留水平边框，去掉垂直边框 */
+    border-top: 1px dashed #ebeef5;
+    border-bottom: 1px dashed #ebeef5;
+    padding: 4px 6px;
+    text-align: left;
+    vertical-align: middle;
+    word-break: break-all;
+}
+
+.sku-table th {
+    /* background: #f5f7fa; */
+    color: #909399;
+    font-weight: normal;
+    white-space: nowrap;
+}
+
+/* 去掉表格外边框，仅保留内部水平分隔线 */
+.sku-table thead th {
+    border-top: none;
+}
+
+.sku-table .edge-b {
+    border-bottom: none;
+}
+
+.sku-table td.num {
+    text-align: right;
+    white-space: nowrap;
 }
 
 .sku-new {
@@ -476,6 +663,25 @@ const handleRecovered = () => {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* 销售属性图 / SKU搜索主图：列表内联缩略图 */
+.sku-thumb {
+    width: 24px;
+    height: 24px;
+    margin-right: 4px;
+    border: 1px solid #ebeef5;
+    border-radius: 3px;
+    flex-shrink: 0;
+}
+
+.sku-field-item {
+    display: inline-flex;
+    align-items: center;
+}
+
+.sku-field-item .sku-thumb {
+    margin-right: 0;
 }
 
 .table-tip {

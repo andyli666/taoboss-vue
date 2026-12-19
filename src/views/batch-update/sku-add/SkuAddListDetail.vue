@@ -22,8 +22,13 @@
             <el-table-column label="新增销售规格" min-width="150">
                 <template #default="scope">
                     <template v-if="scope.row.changes && scope.row.changes.length">
-                        <div v-for="(change, idx) in scope.row.changes" :key="idx">
-                            {{ change.propName ? `${change.propName}:${change.propValue || '-'}` : (scope.row.skuName || '-') }}
+                        <div v-for="(change, idx) in scope.row.changes" :key="idx" class="sku-line">
+                            <el-tooltip v-for="img in valueImageList(change)" :key="img.name"
+                                :content="img.name + '属性图'" placement="top" :show-after="200">
+                                <el-image :src="getPictureThumbUrl(img.url, '60x60')" fit="cover" class="sku-thumb"
+                                    :preview-src-list="[img.url]" preview-teleported lazy />
+                            </el-tooltip>
+                            <span class="sku-param">{{ change.propertiesName || scope.row.skuName || '-' }}</span>
                         </div>
                     </template>
                     <template v-else>
@@ -34,9 +39,20 @@
             </el-table-column>
             <el-table-column label="新增SKU参数" min-width="190">
                 <template #default="scope">
-                    <div class="sku-param">价格:{{ Number(scope.row.price || 0).toFixed(2) }} 库存:{{ scope.row.quantity ?? 0 }}</div>
-                    <div v-if="scope.row.outerId" class="sku-param">编码:{{ scope.row.outerId }}</div>
-                    <div v-if="scope.row.barcode" class="sku-param">条码:{{ scope.row.barcode }}</div>
+                    <template v-if="scope.row.changes && scope.row.changes.length">
+                        <div v-for="(change, idx) in scope.row.changes" :key="idx" class="sku-line">
+                            <el-tooltip v-if="change.skuPicture" content="SKU图片" placement="top" :show-after="200">
+                                <el-image :src="getPictureThumbUrl(change.skuPicture, '60x60')" fit="cover"
+                                    class="sku-thumb" :preview-src-list="[change.skuPicture]" preview-teleported lazy />
+                            </el-tooltip>
+                            <span class="sku-param">{{ formatSkuParams(change) }}</span>
+                        </div>
+                    </template>
+                    <template v-else>
+                        <div class="sku-param">
+                            {{ formatSkuParams({ price: scope.row.price ?? 0, stock: scope.row.quantity ?? 0, outerId: scope.row.outerId, barcode: scope.row.barcode }) }}
+                        </div>
+                    </template>
                 </template>
             </el-table-column>
             <el-table-column label="状态" width="60">
@@ -93,6 +109,47 @@ import { ref } from 'vue'
 import request from '@/utils/request'
 import { getItemWirelessUrl, copyText, getPictureThumbUrl } from '@/utils/index'
 import { DocumentCopy } from '@element-plus/icons-vue'
+import { SKU_QUALITY_OPTIONS } from './skuAddSchema'
+
+// 「新增销售规格」列及图片已展示，参数列不再重复
+const SKU_PARAM_EXCLUDE_KEYS = ['propertiesName', 'properties', 'skuId', 'skuPicture', 'valueImages']
+// 字段中文标签映射，未配置的字段直接展示字段名，保证后端新增字段自动展示
+const SKU_PARAM_LABELS = {
+    price: '价格',
+    stock: '库存',
+    outerId: '编码',
+    barcode: '条码',
+    quality: '分类',
+    skuQuality: '分类',
+    skuTitle: '搜索标题'
+}
+
+const isEmptySkuParam = (value) => value === '' || value === null || value === undefined
+
+const formatSkuParamValue = (key, value) => {
+    if (key === 'price') return Number(value || 0).toFixed(2)
+    if (key === 'stock') return value ?? 0
+    if (key === 'quality' || key === 'skuQuality') {
+        const option = SKU_QUALITY_OPTIONS.find(item => item.value === value)
+        return option ? option.label : value
+    }
+    return value
+}
+
+// 根据后端返回的 SKU 参数字段动态拼接展示文案
+const formatSkuParams = (change) => {
+    if (!change) return ''
+    return Object.keys(change)
+        .filter(key => !SKU_PARAM_EXCLUDE_KEYS.includes(key)
+            && !isEmptySkuParam(change[key])
+            && typeof change[key] !== 'object')
+        .map(key => `${SKU_PARAM_LABELS[key] || key}:${formatSkuParamValue(key, change[key])}`)
+        .join(' ')
+}
+
+const valueImageList = (change) => Object.entries(change?.valueImages || {})
+    .filter(([, url]) => url)
+    .map(([name, url]) => ({ name, url }))
 
 const dialogVisible = ref(false)
 const dialogTitle = ref('')
@@ -226,6 +283,19 @@ const doRetry = (row) => {
     font-size: 12px;
     color: #606266;
     line-height: 1.7;
+}
+
+.sku-line {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.sku-thumb {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    border-radius: 3px;
 }
 
 .msg-cell {

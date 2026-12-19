@@ -165,8 +165,15 @@ export const groupColorOptions = (values = []) => {
     return groups
 }
 
-// 按 UTF-8 计算字节数（schema 中商家编码/条形码按 byte 限制）
-export const byteLength = (value) => new TextEncoder().encode(String(value ?? '')).length
+// 字符数：1个汉字（含全角字符）按2个字符计算，其余按1个字符计算
+// 淘宝 schema 中的「字节（byte）」限制实际也按此规则计数
+export const charLength = (value) => {
+    let length = 0
+    for (const char of String(value ?? '')) {
+        length += /[^\x00-\xff]/.test(char) ? 2 : 1
+    }
+    return length
+}
 
 // 价格是否合法：大于0、小于10000000、最多两位小数
 const isPriceValid = (value) => {
@@ -188,15 +195,15 @@ export const validateSkuForm = (form = {}) => {
         || !Number.isInteger(quantity) || quantity < 0) {
         return { ok: false, msg: '请填写正确的SKU库存（不小于0的整数）' }
     }
-    if (byteLength(form.outerId) > SKU_FIELD_RULES.outerId.maxBytes) {
+    if (charLength(form.outerId) > SKU_FIELD_RULES.outerId.maxBytes) {
         return { ok: false, msg: '商家编码最多' + SKU_FIELD_RULES.outerId.maxBytes + '字节' }
     }
-    if (byteLength(form.barcode) > SKU_FIELD_RULES.barcode.maxBytes) {
+    if (charLength(form.barcode) > SKU_FIELD_RULES.barcode.maxBytes) {
         return { ok: false, msg: '商品条形码最多' + SKU_FIELD_RULES.barcode.maxBytes + '字节' }
     }
     const skuTitle = String(form.skuTitle || '').trim()
-    if (skuTitle && (skuTitle.length < SKU_FIELD_RULES.skuTitle.minChars
-        || skuTitle.length > SKU_FIELD_RULES.skuTitle.maxChars)) {
+    if (skuTitle && (charLength(skuTitle) < SKU_FIELD_RULES.skuTitle.minChars
+        || charLength(skuTitle) > SKU_FIELD_RULES.skuTitle.maxChars)) {
         return {
             ok: false,
             msg: 'SKU搜索标题需' + SKU_FIELD_RULES.skuTitle.minChars + '~' + SKU_FIELD_RULES.skuTitle.maxChars + '个字符'
@@ -231,7 +238,8 @@ export const comboText = (values = []) => values
     .join(';')
 
 // 各属性选中值 → 笛卡尔积组合
-// selections 的每项支持字符串（历史结构）或对象 { name, vid, custom, img, remark, groupKey, groupName }
+// selections 的每项支持字符串（历史结构）或对象 { uid, name, vid, custom, img, remark, groupKey, groupName }
+// uid 为已选值的稳定标识，修改属性值名称时保持不变，用于销售规格行复用已填数据
 export const buildCombos = (selections = {}) => {
     const pickValue = (value) => {
         if (value && typeof value === 'object') {
@@ -241,6 +249,7 @@ export const buildCombos = (selections = {}) => {
             }
             return {
                 propValue: name,
+                uid: value.uid || '',
                 vid: value.vid || '',
                 custom: !!value.custom,
                 img: value.img || '',
@@ -251,7 +260,7 @@ export const buildCombos = (selections = {}) => {
         }
         const name = String(value ?? '').trim()
         return name
-            ? { propValue: name, vid: '', custom: false, img: '', remark: '', groupKey: '', groupName: '' }
+            ? { propValue: name, uid: '', vid: '', custom: false, img: '', remark: '', groupKey: '', groupName: '' }
             : null
     }
     const dimensions = Object.entries(selections)
@@ -273,3 +282,465 @@ export const buildCombos = (selections = {}) => {
         return next
     }, [[]])
 }
+
+/* ==========================================================================
+ * 销售规格字段（schema 驱动）
+ *
+ * 页面「销售规格」表格的列顺序/文案/控件/选项/校验规则/依赖可见性全部来自接口返回的 skuFields，
+ * 后端需把 schema.xml 里 <fields> 的声明（规则、选项）与 <complex-values> 的值合并成扁平字段返回。
+ * 接口未返回时用 DEFAULT_SKU_FIELDS 兜底，与改造前写死的列完全一致。
+ * ======================================================================== */
+
+// 与淘宝后台字段一一对应的旧提交字段名：老后端未升级时仍按这些字段名读，升级后直接用 fields
+export const FIELD_LEGACY_KEYS = {
+    skuPrice: 'price',
+    skuStock: 'quantity',
+    skuQuality: 'skuQuality',
+    skuTitle: 'skuTitle',
+    skuDeliveryTime: 'deliveryTime',
+    skuOuterId: 'outerId',
+    skuBarcode: 'barcode'
+}
+
+// 支持「批量填写」的字段（价格/库存这类需要一次填满全部SKU行的字段）
+const BATCH_FILL_FIELD_IDS = ['skuPrice', 'skuStock']
+
+// schema 返回但不需要在表格展示的字段（skuId 为系统字段，新增SKU时无需填写）
+const IGNORED_FIELD_IDS = ['skuid', 'sku_id']
+
+// 字段可见性依赖：schema 中该字段可能只声明了 required 的 depend，按产品要求 depend 不成立时隐藏整列
+const FIELD_VISIBLE_DEPENDS = {
+    skuDeliveryTime: {
+        operator: 'and',
+        conditions: [{ fieldId: 'deliveryTimeSetBySku', symbol: '==', value: '1' }]
+    }
+}
+
+const DEFAULT_FIELD_MIN_WIDTH = { number: 150, select: 130, radio: 200, input: 140, textarea: 220, image: 140 }
+
+// schema 的 type/control 到页面控件的映射：singleCheck 统一用下拉，值少也不会占宽
+const CONTROL_ALIAS = {
+    input: 'input',
+    number: 'number',
+    select: 'select',
+    singlecheck: 'select',
+    radio: 'radio',
+    textarea: 'textarea',
+    image: 'image',
+    url: 'image'
+}
+
+// 空规则：字段没有对应规则时保持 null，避免把「没有限制」误当成 0
+const EMPTY_FIELD_RULES = {
+    min: null,
+    max: null,
+    minExclusive: false,
+    maxExclusive: false,
+    precision: null,
+    maxBytes: null,
+    minBytes: null,
+    maxChars: null,
+    minChars: null
+}
+
+const toNumberOrNull = (value) => (value === null || value === undefined || value === '' ? null : Number(value))
+
+// 兼容两种返回：已归一化的 rules 对象，或 schema 原始规则数组 [{name,value,exProperty,unit}]
+export const normalizeFieldRules = (raw) => {
+    const rules = { ...EMPTY_FIELD_RULES }
+    if (!raw) {
+        return rules
+    }
+    if (!Array.isArray(raw)) {
+        rules.min = toNumberOrNull(raw.min)
+        rules.max = toNumberOrNull(raw.max)
+        rules.minExclusive = !!raw.minExclusive
+        rules.maxExclusive = !!raw.maxExclusive
+        rules.precision = toNumberOrNull(raw.precision)
+        rules.maxBytes = toNumberOrNull(raw.maxBytes)
+        rules.minBytes = toNumberOrNull(raw.minBytes)
+        rules.maxChars = toNumberOrNull(raw.maxChars)
+        rules.minChars = toNumberOrNull(raw.minChars)
+        return rules
+    }
+    raw.forEach(rule => {
+        const name = rule.name || ''
+        // exProperty="not include" 表示开区间；unit="byte" 表示按字节限制
+        const exclusive = String(rule.exProperty || '').indexOf('not include') !== -1
+        const byByte = rule.unit === 'byte'
+        if (name === 'maxValueRule') {
+            rules.max = toNumberOrNull(rule.value)
+            rules.maxExclusive = exclusive
+        } else if (name === 'minValueRule') {
+            rules.min = toNumberOrNull(rule.value)
+            rules.minExclusive = exclusive
+        } else if (name === 'maxLengthRule') {
+            if (byByte) {
+                rules.maxBytes = toNumberOrNull(rule.value)
+            } else {
+                rules.maxChars = toNumberOrNull(rule.value)
+            }
+        } else if (name === 'minLengthRule') {
+            if (byByte) {
+                rules.minBytes = toNumberOrNull(rule.value)
+            } else {
+                rules.minChars = toNumberOrNull(rule.value)
+            }
+        }
+    })
+    return rules
+}
+
+// 选项兼容 {label,value}、{displayName,value}、纯字符串三种返回
+const normalizeFieldOptions = (raw) => {
+    if (!Array.isArray(raw)) {
+        return []
+    }
+    return raw.map(option => {
+        if (typeof option === 'string' || typeof option === 'number') {
+            return { label: String(option), value: String(option), disabled: false }
+        }
+        const value = option.value === undefined ? option.id : option.value
+        const label = option.label === undefined ? option.displayName : option.label
+        return {
+            label: String(label === undefined || label === null ? value : label),
+            value: String(value === undefined || value === null ? '' : value),
+            disabled: !!(option.disabled || option.readonly || option.readOnly)
+        }
+    }).filter(option => option.value !== '')
+}
+
+// 依赖表达式：{ operator: 'and'|'or', conditions: [{ fieldId, symbol, value }] }
+const normalizeDependExpress = (raw) => {
+    if (!raw) {
+        return null
+    }
+    const conditions = (Array.isArray(raw.conditions) ? raw.conditions : []).map(cond => ({
+        fieldId: cond.fieldId || cond.id || '',
+        symbol: cond.symbol || cond.operator || '==',
+        value: cond.value === undefined || cond.value === null ? '' : String(cond.value)
+    })).filter(cond => cond.fieldId)
+    if (!conditions.length) {
+        return null
+    }
+    return { operator: String(raw.operator || 'and').toLowerCase(), conditions }
+}
+
+// 求值依赖表达式：任一依赖字段在当前商品里没有值（批量场景常见）时返回 null，由调用方按默认值处理
+export const evalDepend = (depend, context = {}) => {
+    if (!depend || !depend.conditions.length) {
+        return null
+    }
+    const results = depend.conditions.map(cond => {
+        if (!Object.prototype.hasOwnProperty.call(context, cond.fieldId)) {
+            return null
+        }
+        const actual = String(context[cond.fieldId] === null || context[cond.fieldId] === undefined
+            ? ''
+            : context[cond.fieldId])
+        const expected = cond.value
+        switch (cond.symbol) {
+            case '!=':
+                return actual !== expected
+            case '>':
+                return actual !== '' && Number(actual) > Number(expected)
+            case '>=':
+                return actual !== '' && Number(actual) >= Number(expected)
+            case '<':
+                return actual !== '' && Number(actual) < Number(expected)
+            case '<=':
+                return actual !== '' && Number(actual) <= Number(expected)
+            case 'in':
+                return expected.split(',').map(item => item.trim()).indexOf(actual) !== -1
+            default:
+                return actual === expected
+        }
+    })
+    if (results.some(result => result === null)) {
+        return null
+    }
+    return depend.operator === 'or' ? results.some(Boolean) : results.every(Boolean)
+}
+
+// 字段依赖兼容两种结构：{ visible, required } 或单个依赖表达式（视为 required）
+const normalizeFieldDepend = (raw, fieldId) => {
+    const rawObj = raw && typeof raw === 'object' ? raw : {}
+    const depend = {
+        visible: normalizeDependExpress(rawObj.visible),
+        required: normalizeDependExpress(rawObj.required)
+    }
+    if (!depend.visible && !depend.required && !rawObj.visible && !rawObj.required) {
+        depend.required = normalizeDependExpress(raw)
+    }
+    const visibleDepend = FIELD_VISIBLE_DEPENDS[fieldId]
+    if (visibleDepend) {
+        if (!depend.visible) {
+            depend.visible = visibleDepend
+        }
+        if (!depend.required) {
+            depend.required = visibleDepend
+        }
+    }
+    return depend.visible || depend.required ? depend : null
+}
+
+const normalizeFieldTips = (raw) => {
+    if (!raw) {
+        return []
+    }
+    const list = Array.isArray(raw) ? raw : [raw]
+    return list
+        .map(item => (typeof item === 'string' ? item : String((item && (item.html || item.text)) || '')))
+        .filter(Boolean)
+}
+
+export const normalizeSkuField = (field = {}) => {
+    const id = field.id || field.fieldId || ''
+    const rules = normalizeFieldRules(field.rules)
+    const type = String(field.control || field.type || 'input').toLowerCase()
+    let control = CONTROL_ALIAS[type] || 'input'
+    // 未显式声明控件时，带数值区间的输入框按数字框渲染
+    if (control === 'input' && (rules.min !== null || rules.max !== null)) {
+        control = 'number'
+    }
+    if (control === 'input' && String(field.valueType || '') === 'url') {
+        control = 'image'
+    }
+    // 图片类字段（如SKU搜索主图）即使后端未声明 image 控件，也按图片上传渲染
+    if (control === 'input' && (/主图/.test(field.name || '') || /image/i.test(id))) {
+        control = 'image'
+    }
+    return {
+        id,
+        name: field.name || id,
+        control,
+        editable: field.editable === undefined ? true : !!field.editable,
+        required: !!field.required,
+        defaultValue: field.defaultValue === undefined ? null : field.defaultValue,
+        batchFill: field.batchFill === undefined ? BATCH_FILL_FIELD_IDS.indexOf(id) !== -1 : !!field.batchFill,
+        legacyKey: field.legacyKey || FIELD_LEGACY_KEYS[id] || '',
+        minWidth: field.minWidth || DEFAULT_FIELD_MIN_WIDTH[control] || 140,
+        placeholder: field.placeholder || '',
+        rules,
+        options: normalizeFieldOptions(field.options),
+        depend: normalizeFieldDepend(field.depend, id),
+        tips: normalizeFieldTips(field.tips || field.tip)
+    }
+}
+
+export const normalizeSkuFields = (fields) => (Array.isArray(fields) ? fields : [])
+    .filter(field => field && (field.id || field.fieldId))
+    .map(normalizeSkuField)
+    .filter(field => IGNORED_FIELD_IDS.indexOf(String(field.id).toLowerCase()) === -1)
+
+export const normalizeDependField = (dep = {}) => ({
+    id: dep.id || dep.fieldId || '',
+    name: dep.name || dep.id || '',
+    control: CONTROL_ALIAS[String(dep.control || dep.type || 'select').toLowerCase()] || 'select',
+    editable: !!dep.editable,
+    value: dep.value === undefined || dep.value === null ? '' : String(dep.value),
+    consistent: dep.consistent === undefined ? true : !!dep.consistent,
+    options: normalizeFieldOptions(dep.options),
+    distribution: dep.distribution && typeof dep.distribution === 'object' ? dep.distribution : {}
+})
+
+export const normalizeDependFields = (deps) => (Array.isArray(deps) ? deps : [])
+    .filter(dep => dep && (dep.id || dep.fieldId))
+    .map(normalizeDependField)
+
+// 依赖字段在批量商品里的分布文案，如「是 74 个商品 / 否 23 个商品」
+export const dependDistributionText = (dep) => {
+    const entries = Object.entries(dep.distribution || {})
+    if (!entries.length) {
+        return '各商品取值不同'
+    }
+    return entries.map(([value, count]) => {
+        const option = (dep.options || []).find(item => item.value === String(value))
+        return (option ? option.label : value) + ' ' + count + ' 个商品'
+    }).join(' / ')
+}
+
+// 依赖求值后的最终字段：visible/required 已按依赖字段的聚合值算好
+export const resolveSkuField = (field, context = {}) => {
+    const visible = evalDepend(field.depend && field.depend.visible, context)
+    const required = evalDepend(field.depend && field.depend.required, context)
+    return {
+        ...field,
+        visible: visible === null ? true : visible,
+        required: required === null ? !!field.required : required
+    }
+}
+
+export const isBatchFillable = (field) => !!field.batchFill
+
+const isEmptyFieldValue = (value) => value === '' || value === null || value === undefined
+
+// 按字段描述校验：必填、数值区间/开闭区间/小数位、字符数与字节数
+export const validateSkuFields = (values = {}, fields = []) => {
+    for (const field of fields) {
+        if (field.visible === false) {
+            continue
+        }
+        const value = values[field.id]
+        if (isEmptyFieldValue(value)) {
+            if (field.required) {
+                return { ok: false, fieldId: field.id, msg: '请填写「' + field.name + '」' }
+            }
+            continue
+        }
+        const rules = field.rules || {}
+        const text = String(value).trim()
+        if (field.control === 'number') {
+            const num = Number(text)
+            if (text === '' || !Number.isFinite(num)) {
+                return { ok: false, fieldId: field.id, msg: '「' + field.name + '」请填写数字' }
+            }
+            if (rules.min !== null && rules.min !== undefined
+                && (rules.minExclusive ? num <= rules.min : num < rules.min)) {
+                return { ok: false, fieldId: field.id, msg: '「' + field.name + '」需' + (rules.minExclusive ? '大于 ' : '不小于 ') + rules.min }
+            }
+            if (rules.max !== null && rules.max !== undefined
+                && (rules.maxExclusive ? num >= rules.max : num > rules.max)) {
+                return { ok: false, fieldId: field.id, msg: '「' + field.name + '」需' + (rules.maxExclusive ? '小于 ' : '不大于 ') + rules.max }
+            }
+            const digits = text.indexOf('.') === -1 ? 0 : text.split('.')[1].length
+            if (rules.precision !== null && rules.precision !== undefined && digits > rules.precision) {
+                return { ok: false, fieldId: field.id, msg: '「' + field.name + '」最多' + rules.precision + '位小数' }
+            }
+            continue
+        }
+        if (rules.maxChars !== null && rules.maxChars !== undefined && charLength(text) > rules.maxChars) {
+            return { ok: false, fieldId: field.id, msg: '「' + field.name + '」最多' + rules.maxChars + '个字符' }
+        }
+        if (rules.minChars !== null && rules.minChars !== undefined && charLength(text) < rules.minChars) {
+            return { ok: false, fieldId: field.id, msg: '「' + field.name + '」至少' + rules.minChars + '个字符' }
+        }
+        if (rules.maxBytes !== null && rules.maxBytes !== undefined && charLength(text) > rules.maxBytes) {
+            return { ok: false, fieldId: field.id, msg: '「' + field.name + '」最多' + rules.maxBytes + '字节' }
+        }
+        if (rules.minBytes !== null && rules.minBytes !== undefined && charLength(text) < rules.minBytes) {
+            return { ok: false, fieldId: field.id, msg: '「' + field.name + '」至少' + rules.minBytes + '字节' }
+        }
+    }
+    return { ok: true }
+}
+
+// 接口未返回 skuFields 时的兜底字段：与改造前页面写死的列、控件、校验规则保持一致
+export const DEFAULT_SKU_FIELDS = [
+    {
+        id: 'skuPrice',
+        name: '价格（元）',
+        control: 'number',
+        editable: true,
+        required: true,
+        defaultValue: null,
+        batchFill: true,
+        legacyKey: 'price',
+        minWidth: 150,
+        placeholder: '',
+        rules: { min: 0, minExclusive: true, max: 10000000, maxExclusive: true, precision: 2 },
+        options: [],
+        depend: null,
+        tips: []
+    },
+    {
+        id: 'skuStock',
+        name: '数量（件）',
+        control: 'number',
+        editable: true,
+        required: true,
+        defaultValue: null,
+        batchFill: true,
+        legacyKey: 'quantity',
+        minWidth: 150,
+        placeholder: '',
+        rules: { min: 0, precision: 0, max: 999999999 },
+        options: [],
+        depend: null,
+        tips: []
+    },
+    {
+        id: 'skuQuality',
+        name: 'SKU分类',
+        control: 'select',
+        editable: true,
+        required: false,
+        defaultValue: 'mainSku',
+        batchFill: false,
+        legacyKey: 'skuQuality',
+        minWidth: 130,
+        placeholder: '',
+        rules: {},
+        options: SKU_QUALITY_OPTIONS.map(option => ({ ...option, disabled: false })),
+        depend: null,
+        tips: []
+    },
+    {
+        id: 'skuTitle',
+        name: 'SKU搜索标题',
+        control: 'input',
+        editable: true,
+        required: false,
+        defaultValue: '',
+        batchFill: false,
+        legacyKey: 'skuTitle',
+        minWidth: 200,
+        placeholder: '选填，20~30个字符',
+        rules: { minChars: 20, maxChars: 30 },
+        options: [],
+        depend: null,
+        tips: []
+    },
+    {
+        id: 'skuDeliveryTime',
+        name: '发货时间',
+        control: 'select',
+        editable: true,
+        required: false,
+        defaultValue: null,
+        batchFill: false,
+        legacyKey: 'deliveryTime',
+        minWidth: 120,
+        placeholder: '选填',
+        rules: {},
+        options: DELIVERY_TIME_OPTIONS.map(day => ({ label: day + '天', value: day, disabled: false })),
+        // 只有「按宝贝规格设置发货时间」为「是」时才展示并按SKU填写
+        depend: {
+            visible: FIELD_VISIBLE_DEPENDS.skuDeliveryTime,
+            required: FIELD_VISIBLE_DEPENDS.skuDeliveryTime
+        },
+        tips: []
+    },
+    {
+        id: 'skuOuterId',
+        name: '商家编码',
+        control: 'input',
+        editable: true,
+        required: false,
+        defaultValue: '',
+        batchFill: false,
+        legacyKey: 'outerId',
+        minWidth: 140,
+        placeholder: '选填',
+        rules: { maxBytes: 64 },
+        options: [],
+        depend: null,
+        tips: []
+    },
+    {
+        id: 'skuBarcode',
+        name: '条形码',
+        control: 'input',
+        editable: true,
+        required: false,
+        defaultValue: '',
+        batchFill: false,
+        legacyKey: 'barcode',
+        minWidth: 140,
+        placeholder: '选填',
+        rules: { maxBytes: 32 },
+        options: [],
+        depend: null,
+        tips: []
+    }
+]

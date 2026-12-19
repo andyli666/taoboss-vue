@@ -7,6 +7,7 @@
         </template>
         <div class="sgp-panel">
             <div class="sgp-header">
+                <span v-if="isMultiple" class="sgp-selected-count">已选 {{ selectedTotalCount }} 个</span>
                 <el-button type="primary" size="small" @click="confirm">确定</el-button>
                 <el-button size="small" @click="visible = false">取消</el-button>
                 <el-icon class="sgp-close" @click="visible = false">
@@ -22,17 +23,30 @@
             <div class="sgp-body">
                 <div class="sgp-groups">
                     <div v-for="group in groups" :key="group.groupKey" class="sgp-group"
-                        :class="{ 'is-active': group.groupKey === activeKey }" @click="activeKey = group.groupKey">
+                        :class="{ 'is-active': group.groupKey === activeKey }" @click="selectGroup(group.groupKey)">
                         <span class="sgp-group-name">{{ group.groupName }}</span>
                         <span v-if="isPartial(group)" class="sgp-group-tip">部分商品无此分组</span>
                     </div>
                 </div>
                 <div class="sgp-values">
                     <template v-if="activeGroup && !activeGroup.allowCustom">
+                        <div v-if="isMultiple" class="sgp-toolbar">
+                            <span class="sgp-toolbar-btn" @click="selectAll">全选</span>
+                            <span class="sgp-toolbar-btn" @click="selectNone">全不选</span>
+                        </div>
                         <div class="sgp-value-grid">
                             <div v-for="opt in activeGroup.options" :key="opt.name" class="sgp-value"
-                                :class="{ 'is-checked': checked.includes(opt.name) }" @click="toggle(opt.name)">
-                                <span class="sgp-check" />
+                                :class="{
+                                    'is-checked': isChecked(opt.name),
+                                    'is-disabled': isDisabled(opt.name),
+                                    'is-multiple': isMultiple
+                                }"
+                                @click="selectValue(opt.name)">
+                                <span class="sgp-check">
+                                    <el-icon v-if="isMultiple && isChecked(opt.name)" class="sgp-check-icon">
+                                        <Check />
+                                    </el-icon>
+                                </span>
                                 <span class="sgp-value-text" :title="optionLabel(opt)">{{ optionLabel(opt) }}</span>
                             </div>
                         </div>
@@ -47,7 +61,9 @@
                             <el-tag v-for="name in customList" :key="name" closable
                                 @close="removeCustom(name)">{{ name }}</el-tag>
                         </div>
-                        <div class="sgp-empty-tip">自定义尺码填写后点击「添加」，同组内不可重复</div>
+                        <div class="sgp-empty-tip">
+                            自定义尺码填写后点击「添加」，{{ isMultiple ? '可批量添加多个' : '每次只能选择一个尺码' }}
+                        </div>
                     </template>
                     <div v-else class="sgp-empty-tip">暂无可选分组</div>
                 </div>
@@ -58,13 +74,15 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { Close, InfoFilled } from '@element-plus/icons-vue'
+import { Check, Close, InfoFilled } from '@element-plus/icons-vue'
 
 const props = defineProps({
     // 尺码分组：[{ groupKey, groupName, allowCustom, supportedCount, options: [{ name, vid, supportedCount }] }]
     groups: { type: Array, default: () => [] },
-    // 当前已选的尺码值：[{ name, groupKey, custom }]
+    // 当前行已选的尺码值：[{ name, groupKey, custom }]，为空表示新增行（可多选批量新增）
     currentValues: { type: Array, default: () => [] },
+    // 当前属性下所有行已选的尺码值，用于置灰已选择过的尺码并确定原分组
+    selectedValues: { type: Array, default: () => [] },
     propName: { type: String, default: '尺码' },
     // 当前销售属性组合下的商品总数，用于提示分组/尺码的覆盖情况
     totalCount: { type: Number, default: 0 },
@@ -74,37 +92,85 @@ const emit = defineEmits(['confirm'])
 
 const visible = ref(false)
 const activeKey = ref('')
+// 打开弹窗时的分组，用于判断确认时是否切换了分组
+const originalGroupKey = ref('')
+// 当前勾选：多选可多个，单选最多一个；已选择过的尺码通过 disabled 状态单独展示
 const checked = ref([])
-const customValue = ref('')
 const customList = ref([])
+const customValue = ref('')
 
+// 新增输入框（当前行没有值）可多选批量新增，已有值的输入框为单选
+const isMultiple = computed(() => !(props.currentValues || []).some(item => item.name))
 const activeGroup = computed(() => props.groups.find(group => group.groupKey === activeKey.value))
+const currentName = computed(() => (props.currentValues || [])[0]?.name || '')
+const allSelectedValues = computed(() => props.selectedValues?.length ? props.selectedValues : (props.currentValues || []))
+
+// 其他行已选择的尺码置为 disabled，当前行自己的值保持可操作
+const disabledNames = computed(() => {
+    const names = new Set()
+    allSelectedValues.value.forEach(item => {
+        if (item.name && item.name !== currentName.value) {
+            names.add(item.name)
+        }
+    })
+    return names
+})
+
+// 弹窗内展示的已选总数：其他行已选 + 本次新勾选
+const selectedTotalCount = computed(() => {
+    const names = new Set()
+    allSelectedValues.value.forEach(item => {
+        if (item.name) {
+            names.add(item.name)
+        }
+    })
+    checked.value.forEach(name => names.add(name))
+    customList.value.forEach(name => names.add(name))
+    return names.size
+})
+
+const syncCurrent = () => {
+    checked.value = []
+    customList.value = []
+    customValue.value = ''
+    if (isMultiple.value) {
+        return
+    }
+    const current = (props.currentValues || [])[0]
+    const group = activeGroup.value
+    if (!current?.name || !group) {
+        return
+    }
+    if (current.custom) {
+        if (group.allowCustom) {
+            customList.value = [current.name]
+        }
+        return
+    }
+    if ((group.options || []).some(opt => opt.name === current.name)) {
+        checked.value = [current.name]
+    }
+}
 
 // 打开弹窗时以已选值所在分组为准，没有已选值则停在第一个分组
 watch(visible, (val) => {
     if (!val) {
         return
     }
-    const currentGroupKey = (props.currentValues || []).find(item => item.groupKey)?.groupKey
+    const current = props.currentValues || []
+    const currentGroupKey = current.find(item => item.groupKey)?.groupKey
+        || allSelectedValues.value.find(item => item.groupKey)?.groupKey
     activeKey.value = currentGroupKey || props.groups[0]?.groupKey || ''
-    syncChecked()
-})
-// 切换分组只保留该分组已选值，其他分组的勾选即被清空
-watch(activeKey, () => {
-    syncChecked()
+    originalGroupKey.value = activeKey.value
+    syncCurrent()
 })
 
-// 已选值按分组回显；分组标识对不上时按尺码名兜底匹配，避免重新打开时已选尺码看起来没被勾上
-const syncChecked = () => {
-    const values = props.currentValues || []
-    const byGroup = values.filter(item => item.groupKey === activeKey.value)
-    const optionNames = new Set((activeGroup.value?.options || []).map(opt => opt.name))
-    const current = byGroup.length
-        ? byGroup
-        : values.filter(item => optionNames.has(item.name))
-    checked.value = current.filter(item => !item.custom).map(item => item.name)
-    customList.value = current.filter(item => item.custom).map(item => item.name)
-    customValue.value = ''
+const selectGroup = (groupKey) => {
+    if (groupKey === activeKey.value) {
+        return
+    }
+    activeKey.value = groupKey
+    syncCurrent()
 }
 
 const isPartial = (group) => props.totalCount > 0
@@ -119,12 +185,31 @@ const optionLabel = (opt) => {
     return missing > 0 ? opt.name + '（' + missing + '个商品无此值）' : opt.name
 }
 
-const toggle = (name) => {
-    if (checked.value.includes(name)) {
-        checked.value = checked.value.filter(item => item !== name)
-    } else {
-        checked.value = [...checked.value, name]
+const isDisabled = (name) => disabledNames.value.has(name)
+const isChecked = (name) => isDisabled(name) || checked.value.includes(name)
+
+// 新增行可多选，已有行单选；已选择过的尺码不可点击
+const selectValue = (name) => {
+    if (isDisabled(name)) {
+        return
     }
+    if (isMultiple.value) {
+        checked.value = checked.value.includes(name)
+            ? checked.value.filter(item => item !== name)
+            : [...checked.value, name]
+        return
+    }
+    checked.value = [name]
+}
+
+// 全选/全不选仅作用于新增行，已选择过的尺码保持 disabled
+const selectAll = () => {
+    checked.value = (activeGroup.value?.options || [])
+        .map(opt => opt.name)
+        .filter(name => !isDisabled(name))
+}
+const selectNone = () => {
+    checked.value = []
 }
 
 const addCustom = () => {
@@ -136,11 +221,19 @@ const addCustom = () => {
         ElMessage.warning('自定义' + props.propName + '最多' + props.customMaxLength + '个字符')
         return
     }
-    if (customList.value.includes(text)) {
-        ElMessage.warning('自定义' + props.propName + '「' + text + '」已添加')
+    if (disabledNames.value.has(text)) {
+        ElMessage.warning(props.propName + '「' + text + '」已选择')
         return
     }
-    customList.value = [...customList.value, text]
+    if (isMultiple.value) {
+        if (customList.value.includes(text)) {
+            ElMessage.warning('自定义' + props.propName + '「' + text + '」已添加')
+            return
+        }
+        customList.value = [...customList.value, text]
+    } else {
+        customList.value = [text]
+    }
     customValue.value = ''
 }
 
@@ -153,7 +246,7 @@ const resolveGroup = () => activeGroup.value
     || props.groups.find(group => (props.currentValues || []).some(item => item.groupKey === group.groupKey))
     || props.groups[0]
 
-const confirm = () => {
+const confirm = async () => {
     const group = resolveGroup()
     if (!group) {
         ElMessage.warning('暂无可选的' + props.propName + '分组')
@@ -167,17 +260,37 @@ const confirm = () => {
         }
         values = customList.value.map(name => ({ name, vid: '', custom: true }))
     } else {
+        if (!checked.value.length) {
+            ElMessage.warning('请选择' + props.propName)
+            return
+        }
         values = checked.value.map(name => ({
             name,
             vid: group.options.find(opt => opt.name === name)?.vid || '',
             custom: false
         }))
-        if (!values.length) {
-            ElMessage.warning('请选择' + props.propName)
+    }
+    const oldGroupKey = originalGroupKey.value
+    const groupChanged = !!oldGroupKey && oldGroupKey !== group.groupKey
+    if (groupChanged) {
+        const oldGroupName = props.groups.find(item => item.groupKey === oldGroupKey)?.groupName || oldGroupKey
+        try {
+            await ElMessageBox.confirm(
+                '“' + oldGroupName + '” 将更换成 “' + group.groupName + '”，'
+                + oldGroupName + props.propName + '及sku数据将被清空，确认更换？',
+                '确认操作',
+                { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' }
+            )
+        } catch {
             return
         }
     }
-    emit('confirm', { groupKey: group.groupKey, groupName: group.groupName, values })
+    emit('confirm', {
+        groupKey: group.groupKey,
+        groupName: group.groupName,
+        values,
+        groupChanged
+    })
     visible.value = false
 }
 </script>
@@ -193,6 +306,12 @@ const confirm = () => {
     align-items: center;
     gap: 8px;
     padding: 0 0 8px;
+}
+
+.sgp-selected-count {
+    margin-right: 4px;
+    color: #303133;
+    font-size: 13px;
 }
 
 .sgp-close {
@@ -267,6 +386,23 @@ const confirm = () => {
     overflow-y: auto;
 }
 
+.sgp-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 10px;
+    font-size: 12px;
+    color: #606266;
+}
+
+.sgp-toolbar-btn {
+    cursor: pointer;
+}
+
+.sgp-toolbar-btn:hover {
+    color: #0089FA;
+}
+
 .sgp-value-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -289,7 +425,19 @@ const confirm = () => {
     background: #ecf5ff;
 }
 
+.sgp-value.is-disabled {
+    color: #c0c4cc;
+    cursor: not-allowed;
+}
+
+.sgp-value.is-disabled:hover {
+    background: #f5f7fa;
+}
+
 .sgp-check {
+    display: flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
     width: 12px;
     height: 12px;
@@ -308,6 +456,30 @@ const confirm = () => {
 
 .sgp-value.is-checked {
     color: #0089FA;
+}
+
+/* 多选使用复选框，单选保持圆形单选框 */
+.sgp-value.is-multiple .sgp-check {
+    border-radius: 2px;
+}
+
+.sgp-value.is-multiple.is-checked .sgp-check {
+    box-shadow: none;
+}
+
+.sgp-value.is-disabled.is-checked {
+    color: #c0c4cc;
+}
+
+.sgp-value.is-disabled.is-checked .sgp-check {
+    border-color: #dcdfe6;
+    background: #dcdfe6;
+    box-shadow: none;
+}
+
+.sgp-check-icon {
+    font-size: 10px;
+    color: #fff;
 }
 
 .sgp-value-text {

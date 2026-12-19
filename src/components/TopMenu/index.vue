@@ -62,7 +62,12 @@
                     </el-icon>
                     <span class="service-label">联系客服</span>
                 </div>
-
+                <!-- <div class="icon-btn" @click="showAiChat = true">
+                    <el-icon size="18">
+                        <ChatDotRound />
+                    </el-icon>
+                    <span class="service-label">AI客服</span>
+                </div> -->
                 <div class="icon-btn" style="text-decoration: none; cursor: pointer;" @click="goToHelpCenter">
                     <el-icon size="18">
                         <Document />
@@ -113,6 +118,9 @@
                 <el-button type="primary" @click="handleRenewConfirm">立即续费/升级</el-button>
             </template>
         </el-dialog>
+
+        <!-- AI客服聊天窗口 -->
+        <AiChatDrawer v-model="showAiChat" />
     </header>
 </template>
 
@@ -121,6 +129,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useSubscriptionStatus } from '@/composables/useSubscriptionStatus'
+import AiChatDrawer from '@/components/AiChat/index.vue'
 import {
     ArrowDown,
     ChatDotRound,
@@ -162,7 +171,7 @@ const menuList = [
             { index: '/batch-update/stock', label: '批量修改库存', icon: '📦', desc: '可定时执行' },
             { index: '/batch-update/sku-prop-name', label: '批量修改SKU名称', icon: '🔖', desc: '可定时执行' },
             { index: '/batch-update/sku-image', label: '批量修改SKU图片', icon: '🖼️', desc: '可定时执行' },
-            // { index: '/batch-update/sku-add', label: '批量增加SKU', icon: '➕', desc: '按商品规格批量新增SKU，可定时执行' },
+            { index: '/batch-update/sku-add', label: '批量增加SKU', icon: '➕', desc: '按商品规格批量新增SKU，可定时执行' },
             { index: '/batch-update/barcode', label: '批量修改条形码', icon: '🔢', desc: '商品/SKU条形码批量修改' },
             { index: '/batch-update/cat-prop', label: '批量修改类目属性', icon: '🧩', desc: '可定时执行' },
             { index: '/batch-update/food-prop', label: '批量修改食品属性', icon: '🥫', desc: '可定时执行' },
@@ -224,6 +233,7 @@ const menuList = [
 // 2. 状态
 // ============================================================
 const hoverIndex = ref(null)
+const showAiChat = ref(false)
 const showRenewDialog = ref(false)
 const selectedPlan = ref('standard')
 

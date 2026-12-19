@@ -20,6 +20,7 @@
             <el-button link type="primary" size="small" @click="handleSubRenew">
               查看版本/续费 →
             </el-button>
+            <div class="sub-warning-countdown">（ {{ countdown }} 秒后自动关闭 ）</div>
           </template>
         </el-alert>
         <el-container>
@@ -48,7 +49,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, provide } from 'vue'
+import { ref, computed, onMounted, onUnmounted, provide } from 'vue'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { Fold, Expand } from '@element-plus/icons-vue'
 import TopMenu from '@/components/TopMenu/index.vue'
@@ -71,9 +72,34 @@ const { trialDays, planName, init: initSub, isWarningPeriod, isWarnedToday, mark
 
 const showSubWarning = ref(false)
 
-const subWarningTitle = computed(() => '软件即将到期')
+// 到期预警自动关闭倒计时
+const AUTO_CLOSE_SECONDS = 15
+const countdown = ref(AUTO_CLOSE_SECONDS)
+let countdownTimer = null
+
+const stopCountdown = () => {
+  if (countdownTimer) {
+    clearInterval(countdownTimer)
+    countdownTimer = null
+  }
+}
+
+const startCountdown = () => {
+  stopCountdown()
+  countdown.value = AUTO_CLOSE_SECONDS
+  countdownTimer = setInterval(() => {
+    countdown.value -= 1
+    if (countdown.value <= 0) {
+      stopCountdown()
+      handleSubWarningClose()
+    }
+  }, 1000)
+}
+
+const subWarningTitle = computed(() => '温馨提示：软件即将到期')
 const subWarningMsg = computed(() => {
-  const plan = planName.value || '您的订购'
+  // const plan = planName.value || '您的订购'
+  const plan = '您的订购'
   const d = trialDays.value
   if (d <= 0) return ''
   if (d === 1) return `${plan}将在 1 天后到期，请及时续费以继续使用。`
@@ -81,11 +107,13 @@ const subWarningMsg = computed(() => {
 })
 
 const handleSubWarningClose = () => {
+  stopCountdown()
   showSubWarning.value = false
   markWarnedToday()
 }
 
 const handleSubRenew = () => {
+  stopCountdown()
   showSubWarning.value = false
   markWarnedToday()
   topMenuRef.value?.openRenewDialog?.()
@@ -96,8 +124,11 @@ onMounted(async () => {
   // 未登录（登录页/授权页等）不弹到期预警，避免无 token 时误弹
   if (localStorage.getItem('token') && isWarningPeriod() && !isWarnedToday()) {
     showSubWarning.value = true
+    startCountdown()
   }
 })
+
+onUnmounted(stopCountdown)
 </script>
 
 <style scoped>
@@ -171,5 +202,11 @@ onMounted(async () => {
   justify-content: center;
   gap: 12px;
   text-align: center;
+}
+
+.sub-warning-countdown {
+  color: #909399;
+  font-size: 12px;
+  margin-top: 10px;
 }
 </style>

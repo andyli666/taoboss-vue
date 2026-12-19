@@ -23,7 +23,7 @@
             </div>
             <div v-if="activeGroup" class="rule-tip">
                 当前「销售属性组合」共 {{ activeGroup.count }} 个商品<template v-if="skippedGroupCount > 0">，其余
-                    {{ skippedGroupCount }} 个商品销售属性结构不同，将在预览中跳过（可切换组合或改用列表修改）</template>
+                    {{ skippedGroupCount }} 个商品销售属性结构不同，将在预览中跳过（一次只能修改一种销售属性组合）（可切换组合或改用列表修改）</template>
             </div>
             <div v-if="activeGroup && activeGroup.empty" class="rule-tip warn">
                 该「销售属性组合」下商品可选的销售属性值没有交集，请改用列表修改逐商品新增
@@ -31,39 +31,39 @@
             <div v-for="prop in activeProps" :key="prop.name" class="prop-block">
                 <div class="prop-block-title">
                     {{ prop.name }}
-                    <el-tag v-if="prop.important" type="warning" size="small" effect="plain">重要</el-tag>
                     <span class="gray-tip">（已选 {{ selectedCount(prop.name) }}）</span>
                     <span v-if="prop.allowCustom" class="gray-tip prop-custom-tip">支持自定义输入</span>
                 </div>
                 <div class="prop-block-body">
                     <div v-for="(value, index) in (selections[prop.name] || [])" :key="index" class="prop-value-row">
-                        <!-- 属性图：接口 rules 返回 valueAttributeRule=img 时才展示 -->
-                        <el-upload v-if="prop.supportsImage" class="prop-img-upload" action="/api/upload-image/index"
-                            :headers="uploadHeaders" :data="{ title_prefix: '销售属性图' }" :show-file-list="false"
-                            :before-upload="beforeImgUpload" :on-success="(res) => handleImgSuccess(value, res)"
-                            :on-error="handleImgError"
-                            accept="image/jpg,image/bmp,image/gif,image/heic,image/png,image/jpeg,image/webp">
+                        <!-- 属性图：接口 rules 返回 valueAttributeRule=img 时才展示，从图片空间选择 -->
+                        <div v-if="prop.supportsImage" class="prop-img-picker"
+                            @click="openPictureSpace({ type: 'prop', value })">
                             <img v-if="value.img" :src="getPictureThumbUrl(value.img, '40x40')" class="prop-img" />
                             <div v-else class="prop-img-empty">
                                 <el-icon>
                                     <Picture />
                                 </el-icon>
                             </div>
-                        </el-upload>
-                        <!-- 属性值：颜色按色系选择且可自定义，尺码由分组弹窗选择，其他属性可搜索/自定义 -->
+                        </div>
+                        <!-- 属性值：颜色按色系选择且可自定义，尺码点击输入框弹窗选择，其他属性可搜索/自定义 -->
                         <ColorValuePicker v-if="prop.isColor" v-model="value.name"
                             :groups="colorPickerGroups(prop, index)" :allow-custom="prop.allowCustom"
                             :placeholder="'请选择' + prop.name" @update:model-value="() => onValueChange(prop, value)" />
-                        <el-input v-else-if="prop.type === 'sizeGroup'" :model-value="value.name" readonly
-                            class="prop-size-input" :placeholder="'请点击右侧 + 选择' + prop.name" />
+                        <SizeGroupPicker v-else-if="prop.type === 'sizeGroup'" :groups="prop.groups"
+                            :current-values="value.name ? [value] : []"
+                            :selected-values="selections[prop.name] || []" :prop-name="prop.name"
+                            :total-count="activeGroup?.count || 0" :custom-max-length="prop.customMaxLength"
+                            @confirm="(payload) => applySizeSelection(prop, index, payload)">
+                            <el-input :model-value="value.name" readonly class="prop-size-input"
+                                :placeholder="'请选择' + prop.name" />
+                        </SizeGroupPicker>
                         <el-select v-else v-model="value.name" filterable clearable :allow-create="prop.allowCustom"
                             default-first-option placeholder="请选择" class="prop-value-select"
                             @change="() => onValueChange(prop, value)">
                             <el-option v-for="opt in rowOptions(prop, index)" :key="opt.name" :value="opt.name"
                                 :label="optionLabel(prop, opt)" />
                         </el-select>
-                        <el-tag v-if="prop.type === 'sizeGroup' && value.groupName" size="small" type="info"
-                            effect="plain">{{ value.groupName }}</el-tag>
                         <!-- 属性备注：接口 rules 返回 valueAttributeRule=remark 时才展示 -->
                         <el-input v-if="prop.supportsRemark" v-model="value.remark" class="prop-remark-input"
                             :maxlength="prop.remarkMaxLength" clearable placeholder="备注(可选)" />
@@ -71,34 +71,34 @@
                             <Delete />
                         </el-icon>
                     </div>
-                    <SizeGroupPicker v-if="prop.type === 'sizeGroup'" :groups="prop.groups"
-                        :current-values="selections[prop.name] || []" :prop-name="prop.name"
-                        :total-count="activeGroup?.count || 0" :custom-max-length="prop.customMaxLength"
-                        @confirm="(payload) => applySizeSelection(prop, payload)">
-                        <el-button class="prop-add-btn" :icon="Plus" />
-                    </SizeGroupPicker>
-                    <el-button v-else class="prop-add-btn" :icon="Plus" @click="addPropRow(prop)" />
+                    <el-button class="prop-add-btn" :icon="Plus" @click="addPropRow(prop)" />
                 </div>
             </div>
         </div>
 
-        <!-- ========== 销售规格（属性逐列 + 每行独立参数） ========== -->
+        <!-- ========== 销售规格（属性逐列 + 每行独立参数，参数列由 schema 字段驱动） ========== -->
         <div class="form-group">
             <div class="form-group-title">
                 销售规格
                 <span class="gray-tip ml-10">共 {{ specRows.length }} 个SKU，每行参数可单独填写</span>
             </div>
-            <div class="sku-filter-row">
-                <span class="sku-filter-label">价格</span>
-                <el-input-number v-model="updateContentForm.price" :min="0.01" :max="9999999.99" :precision="2"
-                    controls-position="right" size="small" style="width:120px" />
-                <span class="unit-text">元</span>
-                <span class="sku-filter-label ml-10">数量</span>
-                <el-input-number v-model="updateContentForm.quantity" :min="0" :max="999999999" :precision="0"
-                    controls-position="right" size="small" style="width:120px" />
-                <span class="unit-text">件</span>
+            <div v-if="batchFields.length" class="sku-filter-row">
+                <template v-for="field in batchFields" :key="field.id">
+                    <span class="sku-filter-label">{{ field.name }}</span>
+                    <el-input-number v-model="batchValues[field.id]" :min="numberBounds(field).min"
+                        :max="numberBounds(field).max" :precision="numberBounds(field).precision"
+                        controls-position="right" size="small" style="width:130px" />
+                </template>
                 <el-button size="small" plain :disabled="!specRows.length" @click="fillAllRows">批量填写</el-button>
-                <span class="gray-tip ml-10">批量填写会把上面的价格/数量填入全部SKU行</span>
+                <span class="gray-tip ml-10">批量填写会把值填入全部SKU行</span>
+            </div>
+            <div v-if="inconsistentDepends.length" class="rule-tip warn">
+                <div v-for="dep in inconsistentDepends" :key="dep.id">
+                    「{{ dep.name }}」取值不一致（{{ dependDistributionText(dep) }}），依赖它的字段只对取值匹配的商品生效
+                </div>
+            </div>
+            <div v-if="hiddenFieldNames.length" class="rule-tip">
+                当前商品的「{{ hiddenFieldNames.join('」「') }}」按商品统一设置，无需按SKU填写，已隐藏
             </div>
             <div class="sku-filter-row">
                 <span class="sku-filter-label">跳过已存在</span>
@@ -117,47 +117,47 @@
                         </div>
                     </template>
                 </el-table-column>
-                <el-table-column label="价格（元）" width="150">
-                    <template #default="scope">
-                        <el-input-number v-model="scope.row.price" :min="0.01" :max="9999999.99" :precision="2"
-                            controls-position="right" size="small" style="width:120px" />
+                <el-table-column v-for="field in visibleFields" :key="field.id" :min-width="field.minWidth">
+                    <template #header>
+                        <span class="field-header">
+                            <span>{{ field.name }}</span>
+                            <span v-if="field.required" class="field-required">*</span>
+                            <el-popover v-if="field.tips.length" placement="top" trigger="hover" :width="360">
+                                <template #reference>
+                                    <el-icon class="field-tip-icon">
+                                        <InfoFilled />
+                                    </el-icon>
+                                </template>
+                                <div class="field-tips" v-html="field.tips.join('')"></div>
+                            </el-popover>
+                        </span>
                     </template>
-                </el-table-column>
-                <el-table-column label="数量（件）" width="150">
                     <template #default="scope">
-                        <el-input-number v-model="scope.row.quantity" :min="0" :max="999999999" :precision="0"
-                            controls-position="right" size="small" style="width:120px" />
-                    </template>
-                </el-table-column>
-                <el-table-column label="SKU分类" min-width="130">
-                    <template #default="scope">
-                        <el-select v-model="scope.row.skuQuality" size="small">
-                            <el-option v-for="opt in SKU_QUALITY_OPTIONS" :key="opt.value" :value="opt.value"
-                                :label="opt.label" />
+                        <el-input-number v-if="field.control === 'number'" v-model="scope.row.fields[field.id]"
+                            :min="numberBounds(field).min" :max="numberBounds(field).max"
+                            :precision="numberBounds(field).precision" :disabled="!field.editable"
+                            controls-position="right" size="small" style="width:100%" />
+                        <el-select v-else-if="field.control === 'select' || field.control === 'radio'"
+                            v-model="scope.row.fields[field.id]" size="small" :clearable="!field.required"
+                            :disabled="!field.editable" :placeholder="field.placeholder || '请选择'"
+                            style="width:100%">
+                            <el-option v-for="opt in field.options" :key="opt.value" :value="opt.value"
+                                :label="opt.label" :disabled="opt.disabled" />
                         </el-select>
-                    </template>
-                </el-table-column>
-                <el-table-column label="SKU搜索标题" min-width="200">
-                    <template #default="scope">
-                        <el-input v-model="scope.row.skuTitle" size="small" clearable maxlength="30"
-                            placeholder="选填，20~30个字符" />
-                    </template>
-                </el-table-column>
-                <el-table-column label="发货时间" min-width="120">
-                    <template #default="scope">
-                        <el-select v-model="scope.row.deliveryTime" size="small" clearable placeholder="选填">
-                            <el-option v-for="day in DELIVERY_TIME_OPTIONS" :key="day" :value="day" :label="day + '天'" />
-                        </el-select>
-                    </template>
-                </el-table-column>
-                <el-table-column label="商家编码" min-width="140">
-                    <template #default="scope">
-                        <el-input v-model="scope.row.outerId" size="small" clearable placeholder="选填" />
-                    </template>
-                </el-table-column>
-                <el-table-column label="条形码" min-width="140">
-                    <template #default="scope">
-                        <el-input v-model="scope.row.barcode" size="small" clearable placeholder="选填" />
+                        <div v-else-if="field.control === 'image'" class="prop-img-picker"
+                            :class="{ 'is-disabled': !field.editable }"
+                            @click="openPictureSpace({ type: 'field', row: scope.row, field })">
+                            <img v-if="scope.row.fields[field.id]"
+                                :src="getPictureThumbUrl(scope.row.fields[field.id], '40x40')" class="prop-img" />
+                            <div v-else class="prop-img-empty">
+                                <el-icon>
+                                    <Picture />
+                                </el-icon>
+                            </div>
+                        </div>
+                        <el-input v-else v-model="scope.row.fields[field.id]" size="small" :clearable="!field.required"
+                            :maxlength="field.rules.maxChars || undefined" :disabled="!field.editable"
+                            :placeholder="field.placeholder || (field.required ? '必填' : '选填')" />
                     </template>
                 </el-table-column>
             </el-table>
@@ -231,6 +231,11 @@
             <template #default="scope">
                 <div v-if="scope.row.newSkus && scope.row.newSkus.length">
                     <div v-for="(sku, idx) in scope.row.newSkus" :key="idx" class="sku-line">
+                        <el-tooltip v-for="img in valueImageList(sku)" :key="img.name" :content="img.name + '属性图'"
+                            placement="top" :show-after="200">
+                            <el-image :src="getPictureThumbUrl(img.url, '60x60')" fit="cover" class="sku-thumb"
+                                :preview-src-list="[img.url]" preview-teleported lazy />
+                        </el-tooltip>
                         <span class="sku-new" :title="sku.propertiesName">{{ sku.propertiesName || 'SKU' }}</span>
                     </div>
                 </div>
@@ -241,10 +246,16 @@
             <template #default="scope">
                 <div v-if="scope.row.newSkus && scope.row.newSkus.length">
                     <div v-for="(sku, idx) in scope.row.newSkus" :key="idx" class="sku-line">
+                        <el-tooltip v-if="sku.skuPicture" content="SKU图片" placement="top" :show-after="200">
+                            <el-image :src="getPictureThumbUrl(sku.skuPicture, '60x60')" fit="cover" class="sku-thumb"
+                                :preview-src-list="[sku.skuPicture]" preview-teleported lazy />
+                        </el-tooltip>
                         <span>
-                            价格:{{ Number(sku.price || 0).toFixed(2) }} 库存:{{ sku.quantity ?? 0 }}
+                            价格:{{ Number(sku.price || 0).toFixed(2) }} 库存:{{ sku.stock ?? 0 }}
                             <template v-if="sku.outerId"> 编码:{{ sku.outerId }}</template>
                             <template v-if="sku.barcode"> 条码:{{ sku.barcode }}</template>
+                            <template v-if="sku.quality || sku.skuQuality"> 分类:{{ skuQualityLabel(sku.quality || sku.skuQuality) }}</template>
+                            <template v-if="sku.skuTitle"> 搜索标题:{{ sku.skuTitle }}</template>
                         </span>
                     </div>
                 </div>
@@ -276,7 +287,7 @@
             </el-tooltip>
         </div>
     </el-divider>
-    <el-table size="small" :data="tableDataRecord">
+    <el-table size="small" :data="tableDataRecord" width="100%">
         <el-table-column type="index" width="50" label="序号" />
         <el-table-column property="datetime" label="创建时间" width="150" />
         <el-table-column label="状态" width="80">
@@ -287,14 +298,28 @@
                 </el-tag>
             </template>
         </el-table-column>
-        <el-table-column property="updateRangeText" label="修改范围">
+        <el-table-column property="updateRangeText" label="修改范围" width="150">
             <template #default="scope">
                 <div v-html="scope.row.updateRangeText"></div>
             </template>
         </el-table-column>
         <el-table-column property="updateContentText" label="修改内容">
             <template #default="scope">
-                <div v-html="scope.row.contentText"></div>
+                <div class="record-content">
+                    <template v-for="(seg, idx) in scope.row.contentSegments" :key="idx">
+                        <span v-if="seg.type === 'text'" class="record-text" v-html="seg.text"></span>
+                        <span v-else class="record-image-item">
+                            <el-image :src="getPictureThumbUrl(seg.url, '60x60')" fit="cover" class="record-pic"
+                                :preview-src-list="scope.row.contentImageUrls" :initial-index="seg.index"
+                                preview-teleported lazy />
+                            <el-tooltip content="复制链接" placement="top" :show-after="200">
+                                <el-icon class="copy-icon" @click="copyText(seg.url)">
+                                    <Link />
+                                </el-icon>
+                            </el-tooltip>
+                        </span>
+                    </template>
+                </div>
             </template>
         </el-table-column>
         <el-table-column property="total" label="总数" width="70" />
@@ -336,6 +361,7 @@
         </template>
     </el-dialog>
     <SkuAddShopDetail ref="shopRecordDetailRef" :recordId="recordId" @task-created="handleTaskCreated" />
+    <PictureSpace ref="pictureSpaceRef" @get-selection-picture="handlePictureSelected" />
 </template>
 
 <script setup>
@@ -344,13 +370,16 @@ import FormShop from '../components/FormShop.vue'
 import SkuAddShopDetail from './SkuAddShopDetail.vue'
 import ColorValuePicker from './ColorValuePicker.vue'
 import SizeGroupPicker from './SizeGroupPicker.vue'
-import { getItemWirelessUrl, getApproveStatus, getPictureThumbUrl } from '@/utils/index'
+import PictureSpace from '@/components/PictureSpace.vue'
+import { getItemWirelessUrl, getApproveStatus, getPictureThumbUrl, copyText } from '@/utils/index'
 import request from '@/utils/request'
 import { useIndexMethod } from '@/composables/useIndexMethod'
-import { Refresh, Delete, Plus, Picture } from '@element-plus/icons-vue'
+import { Refresh, Delete, Plus, Picture, InfoFilled, Link } from '@element-plus/icons-vue'
 import {
-    buildCombos, comboKey, validateSkuForm, SKU_QUALITY_OPTIONS, DELIVERY_TIME_OPTIONS,
-    isColorProp, groupColorOptions
+    buildCombos, isColorProp, groupColorOptions,
+    DEFAULT_SKU_FIELDS, FIELD_LEGACY_KEYS, normalizeSkuFields, normalizeDependFields,
+    resolveSkuField, validateSkuFields, isBatchFillable, dependDistributionText,
+    SKU_QUALITY_OPTIONS
 } from './skuAddSchema'
 
 const props = defineProps({
@@ -359,10 +388,9 @@ const props = defineProps({
 const emit = defineEmits(['refreshQuota'])
 
 // 修改内容：销售规格组合由接口返回的销售属性动态渲染，提交时只传属性名+值名（不传 pid/vid）
-// price/quantity 仅作为「批量填写」的默认值，实际提交以销售规格表格每行的值为准
+// batchValues 仅作为「批量填写」的默认值，字段来自 schema 里支持批量填写的项，实际提交以销售规格每行的值为准
+const batchValues = reactive({})
 const updateContentForm = reactive({
-    price: null,
-    quantity: null,
     skipExists: true
 })
 
@@ -386,14 +414,75 @@ const activeProps = computed(() => activeGroup.value?.props || [])
 const activePropNames = computed(() => activeProps.value.map(prop => prop.name))
 const skippedGroupCount = computed(() => Math.max(propTotal.value - (activeGroup.value?.count || 0), 0))
 
+// ========== 销售规格字段：列/控件/选项/校验规则全部来自接口返回的 skuFields ==========
+// 接口未返回 skuFields 时用默认字段兜底，页面表现与改造前写死的列一致
+const baseFields = computed(() => (activeGroup.value?.skuFields?.length
+    ? activeGroup.value.skuFields
+    : DEFAULT_SKU_FIELDS))
+// 依赖字段（如 deliveryTimeSetBySku）的聚合取值，用于求 depend 表达式
+const dependContext = computed(() => {
+    const context = {}
+    ;(activeGroup.value?.dependFields || []).forEach(dep => {
+        context[dep.id] = dep.value
+    })
+    return context
+})
+// 求值后的字段：visible/required 已按依赖字段算好，模板直接用
+const activeFields = computed(() => baseFields.value.map(field => resolveSkuField(field, dependContext.value)))
+const visibleFields = computed(() => activeFields.value.filter(field => field.visible !== false))
+const batchFields = computed(() => visibleFields.value.filter(isBatchFillable))
+const hiddenFieldNames = computed(() => activeFields.value
+    .filter(field => field.visible === false)
+    .map(field => field.name))
+// 依赖字段在本次范围商品里取值不一致时，依赖它的字段只对取值匹配的商品生效
+const inconsistentDepends = computed(() => (activeGroup.value?.dependFields || [])
+    .filter(dep => dep.consistent === false))
+
+// 数值字段边界：schema 的开区间按精度换算成可输入的最值（0 开区间 + 两位小数 → 0.01）
+const numberBounds = (field) => {
+    const rules = field.rules || {}
+    const precision = rules.precision === null || rules.precision === undefined ? 0 : rules.precision
+    const step = precision > 0 ? Number((1 / Math.pow(10, precision)).toFixed(precision)) : 1
+    return {
+        min: rules.min === null || rules.min === undefined
+            ? undefined
+            : (rules.minExclusive ? Number((rules.min + step).toFixed(precision)) : rules.min),
+        max: rules.max === null || rules.max === undefined
+            ? undefined
+            : (rules.maxExclusive ? Number((rules.max - step).toFixed(precision)) : rules.max),
+        precision
+    }
+}
+
+// 批量填写工具条按当前分组的字段初始化取值，切换分组后保留已填的值
+const syncBatchValues = () => {
+    batchFields.value.forEach(field => {
+        if (batchValues[field.id] === undefined) {
+            batchValues[field.id] = null
+        }
+    })
+}
+
 // 已选销售属性值的全部组合，即生成的销售规格行
 const comboRows = computed(() => buildCombos(selections))
-// 销售规格表格行：每个组合一行，价格/数量/分类/标题/发货时间/编码/条码独立可改
+// 规格行标识：优先按已选值的稳定 uid 匹配，修改属性值名称时仍能复用旧行已填数据
+const specRowKey = (combo) => combo
+    .map(item => item.propName + ':' + (item.uid || item.propValue))
+    .sort()
+    .join(';')
+// 销售规格表格行：每个组合一行，行内参数按 schema 字段id存值，每行独立可改
 const specRows = ref([])
 const syncSpecRows = () => {
     const previous = new Map(specRows.value.map(row => [row.key, row]))
+    // 新行的字段默认值：支持批量填写的字段取工具条上的值，其他字段取 schema 的默认值
+    const defaults = {}
+    activeFields.value.forEach(field => {
+        defaults[field.id] = isBatchFillable(field)
+            ? (batchValues[field.id] ?? null)
+            : (field.defaultValue ?? null)
+    })
     specRows.value = comboRows.value.map(combo => {
-        const key = comboKey(combo)
+        const key = specRowKey(combo)
         const valueMap = {}
         const cells = {}
         combo.forEach(item => {
@@ -406,23 +495,24 @@ const syncSpecRows = () => {
             values: combo,
             valueMap,
             cells,
-            price: old ? old.price : updateContentForm.price,
-            quantity: old ? old.quantity : updateContentForm.quantity,
-            skuQuality: old ? old.skuQuality : 'mainSku',
-            skuTitle: old ? old.skuTitle : '',
-            deliveryTime: old ? old.deliveryTime : '',
-            outerId: old ? old.outerId : '',
-            barcode: old ? old.barcode : ''
+            fields: { ...defaults, ...(old ? old.fields : {}) }
         }
     })
 }
 watch(comboRows, syncSpecRows, { immediate: true })
 
-// 批量填写：把工具条上的价格/数量填入全部SKU行
+// 批量填写：把工具条上的字段值填入全部SKU行
 const fillAllRows = () => {
+    const fills = batchFields.value.filter(field => batchValues[field.id] !== null
+        && batchValues[field.id] !== undefined && batchValues[field.id] !== '')
+    if (!fills.length) {
+        ElMessage.warning('请先填写要批量填入的' + batchFields.value.map(field => field.name).join('/'))
+        return
+    }
     specRows.value.forEach(row => {
-        row.price = updateContentForm.price
-        row.quantity = updateContentForm.quantity
+        fills.forEach(field => {
+            row.fields[field.id] = batchValues[field.id]
+        })
     })
 }
 
@@ -462,14 +552,16 @@ const onValueChange = (prop, value) => {
     }
     value.custom = !!value.name
     value.vid = ''
+    value.groupKey = ''
+    value.groupName = ''
 }
+// 已选属性值的稳定标识：修改属性值名称时保持不变，保证对应规格行已填数据不丢失
+let valueUidSeed = 0
+const nextValueUid = () => 'v' + (++valueUidSeed)
 const newValue = (extra = {}) => ({
-    name: '', vid: '', custom: false, img: '', remark: '', groupKey: '', groupName: '', ...extra
+    uid: nextValueUid(), name: '', vid: '', custom: false, img: '', remark: '', groupKey: '', groupName: '', ...extra
 })
 const addPropRow = (prop) => {
-    if (prop.type === 'sizeGroup') {
-        return
-    }
     if (!selections[prop.name]) {
         selections[prop.name] = []
     }
@@ -478,26 +570,62 @@ const addPropRow = (prop) => {
     }
     selections[prop.name].push(newValue())
 }
-// 尺码按分组选择：一次勾选多个尺码；同分组内只增不减（已选尺码不会被后一次选择替换掉），
-// 换分组时整体替换（与弹窗里「切换分组会清空已勾选尺码」的提示一致），删除单个尺码用行尾的删除按钮
-const applySizeSelection = (prop, payload) => {
-    const existing = (selections[prop.name] || []).filter(item => item.groupKey === payload.groupKey)
-    const existingNames = new Set(existing.map(item => item.name))
-    const merged = [...existing]
-    payload.values.forEach(item => {
-        if (existingNames.has(item.name)) {
-            return
-        }
-        existingNames.add(item.name)
-        merged.push(newValue({
+// 尺码按分组弹窗选择：新增行可多选批量新增，已有行单选替换；切换分组确认后清空原分组尺码与SKU数据
+const applySizeSelection = (prop, index, payload) => {
+    const items = payload.values || []
+    if (!items.length) {
+        return
+    }
+    if (!selections[prop.name]) {
+        selections[prop.name] = []
+    }
+    if (payload.groupChanged) {
+        // 切换分组：原分组尺码及对应SKU数据清空，仅保留本次所选尺码（新 uid 使规格行按默认值重建）
+        selections[prop.name] = items.map(item => newValue({
             name: item.name,
             vid: item.vid || '',
             custom: !!item.custom,
             groupKey: payload.groupKey,
             groupName: payload.groupName
         }))
+        return
+    }
+    const current = selections[prop.name]
+    const currentRow = current[index]
+    // 当前行原尺码仍被选中时复用原值对象（保留备注/属性图/uid）；
+    // 被替换成其他尺码时把原 uid 转给新尺码，保证该行已填的规格参数继续保留
+    const matchedExisting = currentRow
+        ? items.find(item => item.name === currentRow.name && !!item.custom === !!currentRow.custom)
+        : null
+    let inheritedUid = false
+    const values = items.map((item, itemIndex) => {
+        if (currentRow && item === matchedExisting && !inheritedUid) {
+            inheritedUid = true
+            currentRow.vid = item.vid || ''
+            currentRow.groupKey = payload.groupKey
+            currentRow.groupName = payload.groupName
+            return currentRow
+        }
+        if (currentRow && !matchedExisting && !inheritedUid && itemIndex === 0) {
+            inheritedUid = true
+            return newValue({
+                uid: currentRow.uid,
+                name: item.name,
+                vid: item.vid || '',
+                custom: !!item.custom,
+                groupKey: payload.groupKey,
+                groupName: payload.groupName
+            })
+        }
+        return newValue({
+            name: item.name,
+            vid: item.vid || '',
+            custom: !!item.custom,
+            groupKey: payload.groupKey,
+            groupName: payload.groupName
+        })
     })
-    selections[prop.name] = merged
+    current.splice(index, 1, ...values)
 }
 const removePropRow = (propName, index) => {
     selections[propName].splice(index, 1)
@@ -554,15 +682,15 @@ const normalizeProp = (prop, commonValues) => {
         allowCustom: !!prop.allowCustom,
         customMaxLength: prop.customMaxLength || 130,
         customMaxCount: prop.customMaxCount || 24,
-        supportsRemark: !!prop.supportsRemark,
+        supportsRemark: type === 'sizeGroup' ? true : !!prop.supportsRemark,
         remarkMaxLength: prop.remarkMaxLength || 30,
         supportsImage: !!prop.supportsImage,
-        important: !!prop.important,
         options,
         groups
     }
 }
-const normalizeGroups = (groups = []) => groups.map(group => {
+// 销售规格字段随分组返回（不同商品结构的字段集可能不同），接口在顶层返回时作为兜底
+const normalizeGroups = (groups = [], defaultSkuFields = [], defaultDependFields = []) => groups.map(group => {
     const commonValues = {}
     Object.entries(group.commonValues || {}).forEach(([propName, values]) => {
         commonValues[propName] = (values || []).map(value => (typeof value === 'string' ? { name: value } : value))
@@ -574,7 +702,13 @@ const normalizeGroups = (groups = []) => groups.map(group => {
         ...group,
         commonValues,
         props,
-        propNames: group.propNames && group.propNames.length ? group.propNames : props.map(prop => prop.name)
+        propNames: group.propNames && group.propNames.length ? group.propNames : props.map(prop => prop.name),
+        skuFields: normalizeSkuFields(
+            Array.isArray(group.skuFields) && group.skuFields.length ? group.skuFields : defaultSkuFields
+        ),
+        dependFields: normalizeDependFields(
+            Array.isArray(group.dependFields) && group.dependFields.length ? group.dependFields : defaultDependFields
+        )
     }
 })
 
@@ -599,13 +733,15 @@ const loadSkuProps = () => {
             return
         }
         const data = response.data.data || {}
-        propGroups.value = normalizeGroups(data.groups || [])
+        propGroups.value = normalizeGroups(data.groups || [], data.skuFields || [], data.dependFields || [])
         propTotal.value = data.total || 0
         // 默认选中商品数最多且有可选值的分组
         const sorted = [...propGroups.value].sort((a, b) => (b.count || 0) - (a.count || 0))
         const target = sorted.find(group => !group.empty) || sorted[0]
         activeSignature.value = target?.signature || ''
+        lastActiveSignature = activeSignature.value
         resetSelections()
+        syncBatchValues()
         tableDataPreview.value = []
         if (!propGroups.value.length) {
             ElMessage.warning('没有读取到商品的销售属性')
@@ -616,10 +752,33 @@ const loadSkuProps = () => {
     })
 }
 
+// 当前已选销售属性值里是否有用户填过的内容（属性值/属性图/备注）
+const hasFilledSelections = () => Object.values(selections)
+    .some(list => (list || []).some(item => item.name || item.img || item.remark))
+
 // 切换分组后清空已选销售属性值与预览，避免沿用其他分组的属性值
-const handleGroupChange = () => {
-    resetSelections()
-    tableDataPreview.value = []
+// 已填过内容时先二次确认，取消则回退到原分组，保留已填数据
+let lastActiveSignature = ''
+const handleGroupChange = (signature) => {
+    const nextSignature = signature === undefined ? activeSignature.value : signature
+    const apply = () => {
+        lastActiveSignature = nextSignature
+        activeSignature.value = nextSignature
+        resetSelections()
+        syncBatchValues()
+        tableDataPreview.value = []
+    }
+    if (!hasFilledSelections()) {
+        apply()
+        return
+    }
+    // el-select 的 v-model 先于 @change 更新，先回退下拉框，确认后再真正切换
+    activeSignature.value = lastActiveSignature
+    ElMessageBox.confirm('切换「销售属性组合」后，已填写的销售属性值、属性图、备注及SKU参数将被清空，确定切换？', '提示', {
+        confirmButtonText: '确定切换',
+        cancelButtonText: '取消',
+        type: 'warning'
+    }).then(apply).catch(() => { })
 }
 
 let propsTimer = null
@@ -667,9 +826,9 @@ const checkUpdateContent = () => {
             return false
         }
     }
-    // 每个SKU的价格/库存/标题/编码/条码单独校验
+    // 每个SKU的参数按 schema 字段规则单独校验（价格/库存/标题/编码/条码等）
     for (const row of specRows.value) {
-        const check = validateSkuForm(row)
+        const check = validateSkuFields(row.fields, activeFields.value)
         if (!check.ok) {
             const text = row.values.map(item => item.propName + ':' + item.propValue).join('；')
             ElMessage.error('「' + text + '」' + check.msg)
@@ -681,7 +840,27 @@ const checkUpdateContent = () => {
 
 // 统一提交给后端的修改内容：只提交属性名+值名，附带自定义标记/属性图/属性备注/尺码分组
 // pid/vid 与自定义值的负数 vid 由后端按商品最新 schema 解析生成，避免跨商品误用 vid
-// 价格/库存/分类/搜索标题/发货时间/编码/条码按SKU逐行提交，不再使用统一值
+// 销售规格参数按字段id提交（fields），同时按旧字段名补一份，老后端不需要同步升级
+const buildSkuFieldPayload = (row) => {
+    const fields = {}
+    // 依赖条件不满足的字段（如未按规格设置发货时间时的发货时间）不提交
+    visibleFields.value.forEach(field => {
+        fields[field.id] = row.fields[field.id]
+    })
+    const payload = { fields }
+    Object.entries(FIELD_LEGACY_KEYS).forEach(([fieldId, key]) => {
+        const value = fields[fieldId]
+        if (value === null || value === undefined || value === '') {
+            payload[key] = key === 'price' ? '0.00' : key === 'quantity' ? 0 : ''
+            return
+        }
+        payload[key] = key === 'price' ? Number(value).toFixed(2)
+            : key === 'quantity' ? Number(value)
+                : value
+    })
+    return payload
+}
+
 const buildUpdateContent = () => {
     return {
         groupSignature: activeSignature.value,
@@ -696,43 +875,33 @@ const buildUpdateContent = () => {
                 groupKey: item.groupKey || '',
                 groupName: item.groupName || ''
             })),
-            price: Number(row.price).toFixed(2),
-            quantity: Number(row.quantity),
-            skuQuality: row.skuQuality,
-            skuTitle: row.skuTitle || '',
-            deliveryTime: row.deliveryTime || '',
-            outerId: row.outerId || '',
-            barcode: row.barcode || ''
+            ...buildSkuFieldPayload(row)
         })),
         skipExists: updateContentForm.skipExists
     }
 }
 
-// 属性图：先上传到图片空间拿到地址，提交后由后端上传到淘宝属性图（值级别）
-const uploadHeaders = computed(() => ({
-    Authorization: 'Bearer ' + (localStorage.getItem('token') || '')
-}))
-const beforeImgUpload = (file) => {
-    const validTypes = ['image/jpg', 'image/bmp', 'image/gif', 'image/heic', 'image/png', 'image/jpeg', 'image/webp']
-    if (!validTypes.includes(file.type)) {
-        ElMessage.error('属性图仅支持jpg/bmp/gif/heic/png/jpeg/webp格式')
-        return false
-    }
-    if (file.size / 1024 / 1024 > 5) {
-        ElMessage.error('属性图大小不超过5MB')
-        return false
-    }
-    return true
-}
-const handleImgSuccess = (value, response) => {
-    if (response.code !== 0) {
-        ElMessage.error(response.msg || '属性图上传失败')
+// 属性图 / 销售规格图片字段：从图片空间选择图片
+const pictureSpaceRef = useTemplateRef('pictureSpaceRef')
+const editingImage = ref(null)
+const openPictureSpace = (target) => {
+    if (target.type === 'field' && !target.field.editable) {
         return
     }
-    value.img = response.data?.picture_path || ''
+    editingImage.value = target
+    pictureSpaceRef.value.dialogVisible = true
 }
-const handleImgError = () => {
-    ElMessage.error('属性图上传失败')
+const handlePictureSelected = (url) => {
+    const target = editingImage.value
+    editingImage.value = null
+    if (!target) {
+        return
+    }
+    if (target.type === 'prop') {
+        target.value.img = url || ''
+    } else {
+        target.row.fields[target.field.id] = url || ''
+    }
 }
 
 // 预览
@@ -776,11 +945,22 @@ const specPropText = (row, propName) => {
     return remark ? value + '(' + remark + ')' : value
 }
 
+// 销售属性图片：valueImages 为「属性名 -> 图片地址」映射
+const valueImageList = (sku) => Object.entries(sku?.valueImages || {})
+    .filter(([, url]) => url)
+    .map(([name, url]) => ({ name, url }))
+
 const existingSkuCount = (row) => {
     if (row.existingSkuCount !== undefined && row.existingSkuCount !== null) {
         return row.existingSkuCount
     }
     return (row.existingSkus || []).length
+}
+
+// SKU分类展示接口返回的是选项值（如 mainSku），转成中文文案；已是文案时原样展示
+const skuQualityLabel = (value) => {
+    const option = SKU_QUALITY_OPTIONS.find(item => item.value === value)
+    return option ? option.label : value
 }
 
 // 结构不同的商品可一键切到它的分组
@@ -812,10 +992,14 @@ const indexMethodPreview = (index) => {
 watch(updateContentForm, () => {
     tableDataPreview.value = []
 }, { deep: true })
+// 批量填写工具条的取值变化后也要重新预览
+watch(batchValues, () => {
+    tableDataPreview.value = []
+}, { deep: true })
 watch(selections, () => {
     tableDataPreview.value = []
 }, { deep: true })
-// 表格里逐行改价格/数量/编码/条码后也要重新预览
+// 表格里逐行改销售规格参数后也要重新预览
 watch(specRows, () => {
     tableDataPreview.value = []
 }, { deep: true })
@@ -1014,12 +1198,41 @@ const currentPageRecord = ref(1)
 const pageSizeRecord = ref(10)
 const totalRecord = ref(0)
 
+// 修改内容里带图片URL时，按原位置拆成文字/图片片段，图片紧跟对应文字展示，不再显示长链接
+const RECORD_IMAGE_URL_RE = /https?:\/\/[^\s"'<>()（）]+?\.(?:jpg|jpeg|png|gif|webp)(?:\?[^\s"'<>()（）]*)?/gi
+
+const decorateRecord = (row) => {
+    const text = String(row.updateContentText || '')
+    const segments = []
+    const imageUrls = []
+    // 正则带 g 标志，逐行重新匹配前重置位置
+    RECORD_IMAGE_URL_RE.lastIndex = 0
+    let lastIndex = 0
+    let match
+    while ((match = RECORD_IMAGE_URL_RE.exec(text))) {
+        if (match.index > lastIndex) {
+            segments.push({ type: 'text', text: text.slice(lastIndex, match.index) })
+        }
+        segments.push({ type: 'image', url: match[0], index: imageUrls.length })
+        imageUrls.push(match[0])
+        lastIndex = match.index + match[0].length
+    }
+    if (lastIndex < text.length) {
+        segments.push({ type: 'text', text: text.slice(lastIndex) })
+    }
+    return {
+        ...row,
+        contentSegments: segments,
+        contentImageUrls: imageUrls
+    }
+}
+
 const getShopRecord = (showSuccess = false) => {
     request.post('/api/v1/batch-update-sku-add/get-shop-record', {
         page: currentPageRecord.value,
         pageSize: pageSizeRecord.value
     }).then(response => {
-        tableDataRecord.value = response.data.data.rows || []
+        tableDataRecord.value = (response.data.data.rows || []).map(decorateRecord)
         totalRecord.value = response.data.data.total || 0
         if ((response.data.data.activeCount || 0) > 0) {
             startRecordTimer()
@@ -1122,6 +1335,38 @@ defineExpose({ getShopRecord })
 }
 
 .record-refresh:hover {
+    color: #409eff;
+}
+
+/* 修改记录里的图片：按原文位置内联展示缩略图 + 复制链接按钮 */
+.record-content {
+    line-height: 1.8;
+    word-break: break-word;
+}
+
+.record-image-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin: 0 4px;
+    vertical-align: middle;
+}
+
+.record-pic {
+    width: 36px;
+    height: 36px;
+    border: 1px solid #ebeef5;
+    border-radius: 4px;
+    flex-shrink: 0;
+}
+
+.copy-icon {
+    color: #909399;
+    cursor: pointer;
+    transition: color 0.2s;
+}
+
+.copy-icon:hover {
     color: #409eff;
 }
 
@@ -1243,11 +1488,16 @@ defineExpose({ getShopRecord })
     margin-left: 10px;
 }
 
-.prop-img-upload,
-.prop-img-upload :deep(.el-upload) {
+.prop-img-picker {
     width: 32px;
     height: 32px;
     flex-shrink: 0;
+    cursor: pointer;
+}
+
+.prop-img-picker.is-disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
 }
 
 .prop-img {
@@ -1280,6 +1530,7 @@ defineExpose({ getShopRecord })
     flex: 1 1 180px;
     min-width: 140px;
     width: auto;
+    cursor: pointer;
 }
 
 .prop-remark-input {
@@ -1300,6 +1551,37 @@ defineExpose({ getShopRecord })
     display: flex;
     align-items: center;
     gap: 4px;
+}
+
+/* 销售规格表头：字段名 + 必填星号 + schema 提示 */
+.field-header {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.field-required {
+    color: #f56c6c;
+}
+
+.field-tip-icon {
+    color: #909399;
+    cursor: help;
+    font-size: 13px;
+}
+
+.field-tips {
+    line-height: 1.6;
+    word-break: break-word;
+}
+
+.field-tips :deep(p) {
+    margin: 0 0 6px;
+}
+
+.field-tips :deep(img) {
+    max-width: 100%;
+    height: auto;
 }
 
 .spec-prop-img {
@@ -1333,11 +1615,6 @@ defineExpose({ getShopRecord })
     border-radius: 4px;
 }
 
-.unit-text {
-    color: #606266;
-    font-size: 13px;
-}
-
 .rule-tip {
     color: #909399;
     font-size: 12px;
@@ -1356,6 +1633,15 @@ defineExpose({ getShopRecord })
     line-height: 1.6;
     font-size: 12px;
     color: #606266;
+}
+
+.sku-thumb {
+    width: 24px;
+    height: 24px;
+    margin-right: 4px;
+    border: 1px solid #ebeef5;
+    border-radius: 3px;
+    flex-shrink: 0;
 }
 
 .sku-new {
